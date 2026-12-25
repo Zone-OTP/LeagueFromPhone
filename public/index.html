@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1017" />
+    <title>LoL Phone Remote</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <span class="dot" id="dot"></span>
+      <div class="who">
+        <div class="name" id="summonerName">League client…</div>
+        <div class="phase" id="phase">waiting</div>
+      </div>
+    </header>
+
+    <main>
+      <p class="banner hidden" id="banner"></p>
+
+      <section class="card hidden" id="readyCard">
+        <h2>Queue pop</h2>
+        <p class="muted" id="readyState"></p>
+        <div class="row">
+          <button class="primary big" id="acceptBtn">Accept</button>
+          <button class="ghost" id="declineBtn">Decline</button>
+        </div>
+      </section>
+
+      <section class="card hidden" id="partyCard">
+        <div class="row space">
+          <strong id="partyTitle">Party</strong>
+          <span class="muted" id="partyCount"></span>
+        </div>
+        <ul class="team" id="partyList"></ul>
+        <div class="row pad">
+          <button class="primary grow" id="findBtn">Find match</button>
+          <button class="ghost grow hidden" id="cancelFindBtn">Cancel search</button>
+        </div>
+        <p class="muted" id="queueState"></p>
+      </section>
+
+      <section class="hidden" id="draft">
+        <div class="card">
+          <div class="row space">
+            <strong id="actionTitle">Draft</strong>
+            <span class="muted" id="actionHint"></span>
+          </div>
+          <div class="bar"><span id="timerBar"></span></div>
+          <div class="mine">
+            <img id="mineIcon" alt="" />
+            <div>
+              <div class="mineName" id="mineName">No pick yet</div>
+              <div class="muted" id="minePos"></div>
+            </div>
+          </div>
+          <button class="primary big hidden" id="lockBtn">Lock in</button>
+        </div>
+
+        <div class="card hidden" id="benchCard">
+          <div class="row space">
+            <strong>Bench</strong>
+            <button class="ghost" id="rerollBtn">Reroll</button>
+          </div>
+          <p class="muted">Tap a champion to swap your random champion for it.</p>
+          <div class="bench" id="benchList"></div>
+        </div>
+
+        <div class="card">
+          <div class="row space"><strong>Team</strong><span class="muted" id="teamHint">tap a teammate to ask for a lane swap</span></div>
+          <ul class="team" id="teamList"></ul>
+          <div id="swapList"></div>
+        </div>
+
+        <div class="card" id="enemyCard">
+          <strong>Enemy team</strong>
+          <ul class="team" id="enemyList"></ul>
+          <p class="muted" id="bansLine"></p>
+        </div>
+
+        <div class="card" id="gridCard">
+          <input type="search" id="search" placeholder="Search champion" autocomplete="off" />
+          <div class="grid" id="grid"></div>
+        </div>
+
+        <div class="card">
+          <strong>Summoner spells</strong>
+          <div class="row pad">
+            <select id="spell1"></select>
+            <select id="spell2"></select>
+            <button id="spellApply">Apply</button>
+          </div>
+        </div>
+
+        <div class="card" id="runesCard">
+          <strong>Runes</strong>
+          <div class="row pad">
+            <select id="runePage"></select>
+            <button id="runeApply">Apply page</button>
+          </div>
+          <p class="muted" id="currentPage"></p>
+          <button class="ghost wide" id="runeBuildToggle">Build a rune page</button>
+          <div class="hidden" id="runeBuilder"></div>
+        </div>
+      </section>
+    </main>
+
+    <div class="toast hidden" id="toast"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>
