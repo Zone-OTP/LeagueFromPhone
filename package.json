@@ -1,0 +1,36 @@
+{
+  "name": "league-phone-remote",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Accept queue pops and do the League of Legends draft from your phone.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch server/index.ts",
+    "start": "tsx server/index.ts",
+    "build": "tsc --noEmit",
+    "mock": "node scripts/mock-lcu.mjs",
+    "bundle": "esbuild server/index.ts --bundle --platform=node --format=cjs --target=node20 --outfile=build/app.cjs --external:bufferutil --external:utf-8-validate",
+    "exe": "npm run bundle && pkg build/app.cjs --targets node22-win-x64 --output dist/LeaguePhoneRemote.exe --compress GZip"
+  },
+  "bin": "build/app.cjs",
+  "pkg": {
+    "assets": [
+      "public/**/*"
+    ]
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.2",
+    "@types/qrcode": "^1.5.5",
+    "@types/ws": "^8.5.13",
+    "@yao-pkg/pkg": "^5.16.1",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
