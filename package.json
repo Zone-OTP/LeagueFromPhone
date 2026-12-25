@@ -10,7 +10,7 @@
     "build": "tsc --noEmit",
     "mock": "node scripts/mock-lcu.mjs",
     "bundle": "esbuild server/index.ts --bundle --platform=node --format=cjs --target=node20 --outfile=build/app.cjs --external:bufferutil --external:utf-8-validate",
-    "exe": "npm run bundle && pkg build/app.cjs --targets node22-win-x64 --output dist/LeaguePhoneRemote.exe --compress GZip"
+    "exe": "npm run bundle && pkg . --targets node22-win-x64 --output dist/LeaguePhoneRemote.exe --compress GZip"
   },
   "bin": "build/app.cjs",
   "pkg": {
