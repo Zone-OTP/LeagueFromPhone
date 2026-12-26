@@ -6,14 +6,16 @@ The app runs on your gaming PC. It talks to the League client through the client
 
 ## What it does
 
-- See the queue pop and accept or decline it from the phone.
+- See the queue pop and accept or decline it from the phone. A beep and a vibration tell you it popped. A small Sound button turns the beep off.
 - See your team, their positions, and the picks and bans.
 - See every champion with a picture and a name, and search them.
 - Tap a champion to choose it, then lock it in. Ban with the same buttons. If you tap before your turn, the app sets it as a hover, so your team sees the champion you want. The lock button comes when your turn starts.
-- Accept or decline lane swap and champion swap requests. A request you send shows as "waiting" with a Cancel button. Tap a teammate to ask for a lane swap or a champion swap.
+- Accept or decline lane swap and champion swap requests. A request you send shows as "waiting" with a Cancel button. Each teammate has two buttons: Lane asks for a lane swap, Pick asks for a champion swap.
 - Change your summoner spells. The list follows the mode: ARAM and ARAM: Mayhem get Mark and Clarity, and lose Teleport and Smite. Mayhem also loses Exhaust.
-- Switch your rune page, or build a full rune page on the phone (trees, keystone, runes, stat shards). The rune card hides in ARAM: Mayhem, because that mode has no runes.
-- ARAM and ARAM: Mayhem: see the bench and take a champion from it, and press Reroll for a new random champion.
+- Switch your rune page, take one of the client's recommended pages for your champion and lane with one tap, or build a full rune page on the phone (trees, keystone, runes, stat shards). The rune card hides in ARAM: Mayhem, because that mode has no runes.
+- ARAM and ARAM: Mayhem: the game gives you 2 or 3 champion cards (a third card is rare).
+  They show as big cards; tap one to take it, and your old card goes to the bench for your team.
+  There are no rerolls in ARAM since patch 25.13 (the Champion Cards system).
 - See the party in the lobby: every member's name, level, icon, who is the leader, and who is ready.
 - Press **Find match** from the phone to start the queue, and **Cancel search** to stop it. Only the party leader can start it.
 - Ban and lock in from the phone. Tap a champion, then tap **Ban X** or **Lock in X**. Banned champions are grey and cannot be tapped.
@@ -105,8 +107,28 @@ LCU_LOCKFILE=/tmp/lol-mock/lockfile npm start
 The fake client makes a normal draft. Set `MOCK_MODE` to test the other modes:
 
 ```bash
-MOCK_MODE=aram npm run mock      # ARAM: bench, reroll, Mark and Clarity
+MOCK_MODE=aram npm run mock      # ARAM: 2 champion cards, Mark and Clarity
+MOCK_MODE=aram MOCK_CARDS=3 npm run mock  # ARAM with the rare third card
 MOCK_MODE=mayhem npm run mock    # ARAM: Mayhem: no runes, no Exhaust
+```
+
+The fake client is strict: a path it does not know answers `404`, a wrong body answers
+`400`. A mistake in the app shows up as a failed test, not as a pass.
+
+A draft has 20 turns: 10 bans, then 10 picks. `MOCK_STEP` picks the turn (0-9 bans,
+10-19 picks). Turn 10 is the first pick, and your team picks first:
+
+```bash
+MOCK_STEP=13 npm run mock        # your team is on its 2nd pick turn
+MOCK_SIDE=red npm run mock       # the enemy team picks first
+MOCK_PHASE=planning npm run mock # the planning step, before the bans
+```
+
+Move the draft on while it runs (the turn timer starts again each time):
+
+```bash
+curl -k -X POST https://127.0.0.1:4099/mock/phase -d '{"step":14}' -H 'Content-Type: application/json'
+curl -k -X POST https://127.0.0.1:4099/mock/phase -d '{"next":true}' -H 'Content-Type: application/json'
 ```
 
 ## Warning

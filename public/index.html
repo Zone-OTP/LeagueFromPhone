@@ -26,6 +26,7 @@
           <button class="primary big" id="acceptBtn">Accept</button>
           <button class="ghost" id="declineBtn">Decline</button>
         </div>
+        <button class="ghost wide" id="soundBtn">Sound: on</button>
       </section>
 
       <section class="card hidden" id="partyCard">
@@ -48,6 +49,11 @@
             <span class="muted" id="actionHint"></span>
           </div>
           <div class="bar"><span id="timerBar"></span></div>
+          <div class="pickhead">
+            <span class="badge hidden" id="pickBadge"></span>
+            <span class="muted" id="pickMine"></span>
+          </div>
+          <div class="pickorder" id="pickOrder"></div>
           <div class="mine">
             <img id="mineIcon" alt="" />
             <div>
@@ -60,15 +66,14 @@
 
         <div class="card hidden" id="benchCard">
           <div class="row space">
-            <strong>Bench</strong>
-            <button class="ghost" id="rerollBtn">Reroll</button>
+            <strong id="benchTitle">Bench</strong>
           </div>
-          <p class="muted">Tap a champion to swap your random champion for it.</p>
+          <p class="muted" id="benchHint">Tap a champion to swap your random champion for it.</p>
           <div class="bench" id="benchList"></div>
         </div>
 
         <div class="card">
-          <div class="row space"><strong>Team</strong><span class="muted" id="teamHint">tap a teammate to ask for a lane swap</span></div>
+          <div class="row space"><strong>Team</strong><span class="muted" id="teamHint">Lane = swap lanes, Pick = swap champions</span></div>
           <ul class="team" id="teamList"></ul>
           <div id="swapList"></div>
         </div>
@@ -95,6 +100,10 @@
 
         <div class="card" id="runesCard">
           <strong>Runes</strong>
+          <div class="hidden" id="runeRecommended">
+            <p class="muted runeLabel">Recommended for your champion</p>
+            <div id="runeRecommendedList"></div>
+          </div>
           <div class="row pad">
             <select id="runePage"></select>
             <button id="runeApply">Apply page</button>

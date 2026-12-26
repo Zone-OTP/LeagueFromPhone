@@ -171,9 +171,63 @@ function renderReady() {
   const accepted = ready.playerResponse === 'Accepted'
   $('acceptBtn').disabled = accepted
   $('acceptBtn').textContent = accepted ? 'Accepted' : 'Accept'
+  $('soundBtn').textContent = soundOn ? 'Sound: on' : 'Sound: off'
   $('readyState').textContent = accepted
     ? 'You are in. The draft will open here.'
     : 'Your queue popped. Tap accept to get into champ select.'
+  // Beep again every 1.5 s until you answer.
+  if (accepted || !soundOn) stopPop()
+  else startPop()
+}
+
+/* ---------- queue pop sound ---------- */
+
+let audioCtx = null
+let popTimer = null
+let soundOn = localStorage.getItem('soundOn') !== '0'
+
+function enableAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext
+  if (!Ctx) return
+  if (!audioCtx) audioCtx = new Ctx()
+  if (audioCtx.state === 'suspended') audioCtx.resume()
+}
+// A phone keeps sound off until the user touches the page once.
+window.addEventListener('pointerdown', enableAudio)
+
+function beep() {
+  if (!audioCtx || audioCtx.state !== 'running') return
+  const now = audioCtx.currentTime
+  for (let i = 0; i < 2; i++) {
+    const osc = audioCtx.createOscillator()
+    const gain = audioCtx.createGain()
+    osc.type = 'sine'
+    osc.frequency.value = i === 0 ? 880 : 1320
+    const start = now + i * 0.18
+    gain.gain.setValueAtTime(0.0001, start)
+    gain.gain.exponentialRampToValueAtTime(0.25, start + 0.02)
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.16)
+    osc.connect(gain)
+    gain.connect(audioCtx.destination)
+    osc.start(start)
+    osc.stop(start + 0.18)
+  }
+}
+
+function startPop() {
+  if (popTimer) return
+  beep()
+  navigator.vibrate?.([200, 120, 200])
+  popTimer = setInterval(() => {
+    beep()
+    navigator.vibrate?.([200, 120, 200])
+  }, 1500)
+}
+
+function stopPop() {
+  if (!popTimer) return
+  clearInterval(popTimer)
+  popTimer = null
 }
 
 function renderDraft() {
@@ -183,6 +237,7 @@ function renderDraft() {
     gridKey = ''
     lastCardKey = ''
     timerBase = 0
+    timerKeySeen = ''
     selectedIds.pick = 0
     selectedIds.ban = 0
     planningPick = 0
@@ -216,21 +271,40 @@ function renderDraft() {
   }
 
   // The client sends the time left as a picture of one moment. Keep that moment,
-  // then count down here. Each phase starts again from its own value.
-  timerBase = Math.max(0, Number(draft.timeLeftMs) || 0)
-  timerAt = Number(draft.timerAt) || Date.now()
-  timerTotal = Math.max(1, Number(draft.totalMs) || 30000)
+  // then count down here. A new turn starts a new timer. Inside a turn the number
+  // only goes down, so the seconds never jump up.
+  const turnKey = String(draft.turnKey ?? draft.phase ?? '')
+  const sentLeft = Math.max(0, Number(draft.timeLeftMs) || 0)
+  if (turnKey !== timerKeySeen) {
+    // The log tells which turns the phone started again, and with what number.
+    if (timerKeySeen) {
+      phoneLog(`timer: new turn ${turnKey} at ${(sentLeft / 1000).toFixed(1)}s`)
+    }
+    timerKeySeen = turnKey
+    timerBase = sentLeft
+    timerAt = Date.now()
+    timerTotal = Math.max(1, Number(draft.totalMs) || sentLeft || 30000)
+  } else if (sentLeft < timeLeftMs()) {
+    timerBase = sentLeft
+    timerAt = Date.now()
+  } else if (sentLeft > timeLeftMs() + 3000) {
+    // A much higher number is the start of a new turn in the same phase.
+    phoneLog(`timer: jump up ${(timeLeftMs() / 1000).toFixed(1)}s -> ${(sentLeft / 1000).toFixed(1)}s`)
+    timerBase = sentLeft
+    timerAt = Date.now()
+  }
   paintTimer()
 
   if (action) {
     // There is no hover here: you choose the champion and lock it when your turn starts.
     $('actionTitle').textContent = action.isBan ? 'Ban your champion' : 'Pick your champion'
-    $('actionHint').textContent = action.completed
-      ? 'locked'
-      : `${Math.ceil(Math.max(0, timerBase) / 1000)}s`
+    // Use the counted-down time, not the value of the last reset. The value of the
+    // last reset is the start of the turn (for example 30), and writing it again here
+    // made the number jump between the truth and 30 and back many times a second.
+    $('actionHint').textContent = action.completed ? 'locked' : `${Math.ceil(timeLeftMs() / 1000)}s`
   } else if (draft.benchEnabled) {
     $('actionTitle').textContent = 'Your champion'
-    $('actionHint').textContent = 'random pick'
+    $('actionHint').textContent = 'pick a card'
   } else if (draft.phase === 'PLANNING') {
     // The step before the bans: you can choose now, and your team sees it.
     $('actionTitle').textContent = 'Pick your champion'
@@ -285,10 +359,9 @@ function renderDraft() {
   }
 
   $('gridCard').classList.toggle('hidden', Boolean(draft.benchEnabled))
-  $('teamHint').textContent = draft.benchEnabled
-    ? 'tap a teammate to ask for a champion swap'
-    : 'tap a teammate to ask for a lane swap'
+  $('teamHint').textContent = 'Lane = swap lanes, Pick = swap champions'
 
+  renderPickOrder(draft)
   renderBench(draft)
   renderTeam(draft)
   renderEnemy(draft)
@@ -299,11 +372,45 @@ function renderDraft() {
   reportDraftCard(draft)
 }
 
+const ordinal = (n) => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`)
+
+/** First pick or second pick, and the order of the picks in this draft. */
+function renderPickOrder(draft) {
+  const order = draft.pickOrder
+  const badge = $('pickBadge')
+  const mine = $('pickMine')
+  const box = $('pickOrder')
+  // ARAM has no turns: everyone takes a card at the same time.
+  const aram = Boolean(data.mode && (data.mode.isAram || data.mode.isMayhem))
+  if (aram || !order || !Array.isArray(order.steps) || !order.steps.length) {
+    badge.classList.add('hidden')
+    mine.textContent = ''
+    box.innerHTML = ''
+    return
+  }
+  badge.classList.remove('hidden')
+  badge.classList.toggle('second', order.side === 'second')
+  badge.textContent =
+    order.side === 'first' ? 'You pick first' : order.side === 'second' ? 'You pick second' : 'Pick order'
+  mine.textContent = order.myTurn
+    ? `Your team: ${ordinal(order.myTurn)} pick of ${order.mineCount}`
+    : 'All picks are done'
+  box.innerHTML = ''
+  for (const step of order.steps) {
+    const el = document.createElement('span')
+    el.className = `pickstep ${step.isMine ? 'us' : 'them'} ${step.state}`
+    el.textContent = step.isMine ? 'You' : 'Enemy'
+    box.append(el)
+  }
+}
+
 /* Send one line when the draft card changes, so the PC log shows what the phone shows. */
 /** The seconds shown on the phone, counted from the moment the client was read. */
 let timerBase = 0
 let timerAt = 0
 let timerTotal = 30000
+// The turn we are counting. A new turn starts the timer again at its own value.
+let timerKeySeen = ''
 
 function timeLeftMs() {
   if (!timerBase) return 0
@@ -354,34 +461,81 @@ function nameOf(championId) {
 
 /* ---------- ARAM bench and reroll ---------- */
 
+/**
+ * ARAM: the game gives you 2 or 3 champion cards (a third one is rare). There are no
+ * rerolls any more since patch 25.13. Your own card shows first, the other cards come
+ * from the bench, and a tap takes that champion. Other modes keep the small bench row.
+ */
 function renderBench(draft) {
   const card = $('benchCard')
   const show = Boolean(draft.benchEnabled)
   card.classList.toggle('hidden', !show)
   if (!show) return
 
+  const aram = Boolean(data.mode && (data.mode.isAram || data.mode.isMayhem))
+  const me = draft.myTeam.find((p) => p.isLocal)
   const list = $('benchList')
+  list.className = aram ? 'bench cards' : 'bench'
   list.innerHTML = ''
-  if (!draft.bench.length) {
+
+  const mineId = aram && me ? me.championId : 0
+  // The cards the client offers now, two or three. A tap takes that card (a lock).
+  const offered = aram ? draft.cards ?? [] : []
+  const cardMode = offered.length > 0 && !mineId
+
+  $('benchTitle').textContent = aram ? 'Your champion cards' : 'Bench'
+  $('benchHint').textContent = aram
+    ? cardMode
+      ? 'Tap the card you want. The game gives you two or three cards. The cards you do not take go to the bench.'
+      : 'Tap a champion to swap your champion for it. Your old champion goes to the bench.'
+    : 'Tap a champion to swap your random champion for it.'
+
+  const cards = []
+  const seen = new Set()
+  if (cardMode) {
+    for (const card of offered) {
+      seen.add(card.championId)
+      cards.push({ championId: card.championId, name: card.name, icon: card.icon, mine: false, card: true })
+    }
+  }
+  if (mineId) {
+    const mine = data.champions.find((c) => c.id === mineId)
+    cards.push({ championId: mineId, name: mine?.name ?? me.championName ?? `#${mineId}`, icon: mine?.icon ?? '', mine: true })
+    seen.add(mineId)
+  }
+  for (const champ of draft.bench) {
+    if (seen.has(champ.championId)) continue
+    seen.add(champ.championId)
+    cards.push({ championId: champ.championId, name: champ.name, icon: champ.icon, mine: false })
+  }
+
+  if (!cards.length) {
     const empty = document.createElement('p')
     empty.className = 'muted'
-    empty.textContent = 'The bench is empty. Use Reroll for a new champion.'
+    empty.textContent = aram
+      ? 'No champion cards yet. They show up when the draft starts.'
+      : 'The bench is empty.'
     list.append(empty)
     return
   }
-  for (const champ of draft.bench) {
+  for (const champ of cards) {
     const button = document.createElement('button')
-    button.className = 'benchChamp'
+    button.className = `benchChamp${champ.mine ? ' mine' : ''}`
+    button.disabled = champ.mine
     const img = document.createElement('img')
     if (champ.icon) img.src = asset(champ.icon)
     img.alt = ''
     const label = document.createElement('span')
-    label.textContent = champ.name
+    label.textContent = champ.mine ? `${champ.name} (yours)` : champ.name
     button.append(img, label)
-    button.addEventListener('click', () => {
-      selectedIds.pick = 0
-      call('/api/bench', { championId: champ.championId })
-    })
+    if (!champ.mine) {
+      button.addEventListener('click', () => {
+        selectedIds.pick = 0
+        // A champion card is a pick action: lock it. A bench champion is a bench swap.
+        if (champ.card) call('/api/action', { championId: champ.championId, complete: true })
+        else call('/api/bench', { championId: champ.championId })
+      })
+    }
     list.append(button)
   }
 }
@@ -391,6 +545,7 @@ function renderBench(draft) {
 function renderTeam(draft) {
   const list = $('teamList')
   list.innerHTML = ''
+  const me = draft.myTeam.find((p) => p.isLocal)
   for (const player of draft.myTeam) {
     const li = document.createElement('li')
     if (player.isLocal) li.className = 'me'
@@ -407,7 +562,7 @@ function renderTeam(draft) {
     pos.textContent = positionLabel(player.assignedPosition)
     li.append(icon, name, pos)
     if (!player.isLocal) {
-      li.addEventListener('click', () => requestSwap(draft, player))
+      li.append(swapButtons(draft, player, me))
     }
     list.append(li)
   }
@@ -444,8 +599,33 @@ function renderEnemy(draft) {
   $('bansLine').textContent = banned.length ? `Banned: ${banned.join(', ')}` : 'No bans yet'
 }
 
-function requestSwap(draft, player) {
-  const kind = draft.benchEnabled ? 'champion' : 'position'
+/* Two buttons on every teammate: one for a lane swap, one for a champion swap. */
+function swapButtons(draft, player, me) {
+  const wrap = document.createElement('span')
+  wrap.className = 'swapbtns'
+  const lane = document.createElement('button')
+  lane.className = 'swapbtn'
+  lane.textContent = 'Lane'
+  lane.addEventListener('click', () => requestSwap(draft, player, 'position'))
+  const pick = document.createElement('button')
+  pick.className = 'swapbtn'
+  pick.textContent = 'Pick'
+  pick.addEventListener('click', () => requestSwap(draft, player, 'champion'))
+  wrap.append(lane, pick)
+  return wrap
+}
+
+function requestSwap(draft, player, kind) {
+  const me = draft.myTeam.find((p) => p.isLocal)
+  // Say why the button cannot work, instead of a silent miss.
+  if (kind === 'champion' && !(me && me.championId && player.championId)) {
+    toast('A champion swap needs a champion on both sides', true)
+    return
+  }
+  if (kind === 'position' && me && !me.assignedPosition) {
+    toast('This mode has no lanes to swap', true)
+    return
+  }
   const swap = (draft.swaps || []).find(
     (s) =>
       s.cellId === player.cellId &&
@@ -453,12 +633,7 @@ function requestSwap(draft, player) {
       ['AVAILABLE', 'BUSY', 'NONE'].includes(s.state.toUpperCase()),
   )
   if (!swap) {
-    toast(
-      kind === 'champion'
-        ? `You cannot ask ${player.summonerName} for a champion swap now`
-        : `No lane swap with ${player.summonerName} is possible now`,
-      true,
-    )
+    toast(`No ${swapNoun(kind)} with ${player.summonerName} is possible now`, true)
     return
   }
   call(`/api/swap/${kind}/${swap.id}/request`)
@@ -653,7 +828,111 @@ function renderRunes(draft) {
   $('currentPage').textContent = draft.currentPageName
     ? `Active page: ${draft.currentPageName}`
     : 'No active rune page'
+  renderRecommendedRunes(draft)
   renderRuneBuilder()
+}
+
+/* ---------- runes: recommended pages ---------- */
+
+let recKey = ''
+let recPages = []
+let recLoading = false
+
+function renderRecommendedRunes(draft) {
+  const box = $('runeRecommended')
+  const list = $('runeRecommendedList')
+  const me = draft.myTeam.find((p) => p.isLocal)
+  const championId = me ? me.championId : 0
+  if (!championId) {
+    box.classList.add('hidden')
+    list.innerHTML = ''
+    recKey = ''
+    recPages = []
+    return
+  }
+  box.classList.remove('hidden')
+  const position = (me.assignedPosition || '').toUpperCase()
+  const mapId = (data.mode && data.mode.mapId) || 11
+  const key = `${championId}|${position}|${mapId}`
+
+  if (key !== recKey) {
+    recKey = key
+    recPages = []
+    recLoading = true
+    const query = `championId=${championId}&position=${encodeURIComponent(position)}&mapId=${mapId}`
+    fetch(`/api/runes/recommended?${query}`)
+      .then((res) => res.json().catch(() => ({})))
+      .then((json) => {
+        // A newer champion or lane may have replaced this answer.
+        if (key !== recKey) return
+        recPages = json.pages || []
+      })
+      .catch(() => {
+        if (key === recKey) recPages = []
+      })
+      .finally(() => {
+        if (key !== recKey) return
+        recLoading = false
+        render()
+      })
+  }
+
+  list.innerHTML = ''
+  if (!recPages.length) {
+    const note = document.createElement('p')
+    note.className = 'muted'
+    note.textContent = recLoading ? 'Loading recommendations…' : 'No recommendation for this champion and lane'
+    list.append(note)
+    return
+  }
+  for (const page of recPages) {
+    const row = document.createElement('div')
+    row.className = 'rec'
+    const head = document.createElement('div')
+    head.className = 'head'
+    if (page.primaryIcon) {
+      const icon = document.createElement('img')
+      icon.src = asset(page.primaryIcon)
+      icon.alt = page.primaryName
+      head.append(icon)
+    }
+    const label = document.createElement('span')
+    label.className = 'grow'
+    label.textContent = `${page.name} · ${page.primaryName} + ${page.subName}`
+    const use = document.createElement('button')
+    use.className = 'primary'
+    use.textContent = 'Use'
+    use.addEventListener('click', () => useRecommended(page))
+    head.append(label, use)
+
+    const perks = document.createElement('div')
+    perks.className = 'recPerks'
+    for (const perk of page.perks || []) {
+      const icon = document.createElement('img')
+      if (perk.icon) icon.src = asset(perk.icon)
+      icon.alt = perk.name
+      icon.title = perk.name
+      icon.loading = 'lazy'
+      perks.append(icon)
+    }
+    row.append(head, perks)
+    list.append(row)
+  }
+}
+
+function useRecommended(page) {
+  if ((page.selectedPerkIds || []).length !== 9) {
+    toast('This recommendation is incomplete', true)
+    return
+  }
+  const pageId = Number($('runePage').value)
+  call('/api/runes/page', {
+    pageId: Number.isInteger(pageId) ? pageId : undefined,
+    name: page.name,
+    primaryStyleId: page.primaryStyleId,
+    subStyleId: page.subStyleId,
+    selectedPerkIds: page.selectedPerkIds,
+  })
 }
 
 /* ---------- runes: full builder ---------- */
@@ -928,10 +1207,16 @@ function renderRuneBuilder() {
 /* ---------- events ---------- */
 
 $('acceptBtn').addEventListener('click', () => call('/api/ready/accept'))
+$('soundBtn').addEventListener('click', () => {
+  soundOn = !soundOn
+  localStorage.setItem('soundOn', soundOn ? '1' : '0')
+  enableAudio()
+  if (!soundOn) stopPop()
+  renderReady()
+})
 $('declineBtn').addEventListener('click', () => call('/api/ready/decline'))
 $('findBtn').addEventListener('click', () => call('/api/lobby/find'))
 $('cancelFindBtn').addEventListener('click', () => call('/api/lobby/cancel'))
-$('rerollBtn').addEventListener('click', () => call('/api/reroll'))
 $('lockBtn').addEventListener('click', () => {
   const chosen = currentSelection()
   const draft = data && data.champSelect

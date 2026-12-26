@@ -24,6 +24,24 @@ export type Swap = {
   direction: 'in' | 'out' | 'none'
 }
 
+export type PickStep = {
+  cellId: number
+  isMine: boolean
+  name: string
+  championId: number
+  state: 'done' | 'now' | 'next'
+}
+
+/** The pick turns of the draft, in order. */
+export type PickOrder = {
+  /** Your team picks first or second in this draft. */
+  side: 'first' | 'second' | ''
+  /** Your next pick is your 1st, 2nd, ... of your picks. */
+  myTurn: number | null
+  mineCount: number
+  steps: PickStep[]
+}
+
 export type LobbyMember = {
   summonerId: number
   name: string
@@ -86,11 +104,17 @@ export type Snapshot = {
       /** PLANNING phase: you may choose, but you cannot lock in yet. */
       planning: boolean
     } | null
+    /** First pick or second pick, and the order of all picks. */
+    pickOrder: PickOrder
+    /** The name of the turn now. A new turn starts a new timer. */
+    turnKey: string
     bans: { mine: number[]; theirs: number[] }
     swaps: Swap[]
     currentPageName: string
     benchEnabled: boolean
     bench: BenchChampion[]
+    /** ARAM champion cards the client offers now: two, or three with a Blessed Card. */
+    cards: BenchChampion[]
   } | null
   pages: { id: number; name: string; current: boolean; selectedPerkIds: number[] }[]
   champions: Champion[]
@@ -311,6 +335,10 @@ async function readLobby(): Promise<Lobby | null> {
 
 type HeldTimer = { phase: string; value: number; at: number; total: number }
 let heldTimer: HeldTimer | null = null
+/** Counts the turns we have seen. The phone starts a new countdown when it changes. */
+let turnSeq = 0
+/** When a possible new turn (a higher number from the client) was first seen. */
+let upSeenAt = 0
 /** Every ban seen in this draft, so a banned champion never shows as a pick. */
 let draftBans: { mine: Set<number>; theirs: Set<number> } | null = null
 
@@ -327,31 +355,83 @@ const PHASE_NAMES: Record<string, string> = {
 }
 
 /**
- * Run our own countdown for each phase. We see the phase change at once (the client
- * sends an event), so the timer starts at the phase shift, from the length of that
- * phase, less one second for the delay between the client and this app.
- * A real number from the client is exact, so take it when ours is far off.
+ * One timer for each turn of the draft. A new turn (a new ban, a new pick) starts
+ * a new timer, and the timer never goes back up inside a turn: this stops the
+ * seconds from jumping up and down.
+ * The key is the phase only. The id of the action in progress changes and can come
+ * and go between two reads, so it must not be in the key: that made a fresh turn
+ * start again and again and the number flickered between the truth and 30.
+ * At the start of a turn a fresh number from the client is exact, so use it. If the
+ * client sends nothing usable, start from the length of the turn, less one second
+ * for the delay between the client and this app.
+ * A turn is never longer than a minute in a real draft, so a bigger number is the
+ * length of the whole phase and is not the time left in this turn.
  */
-function readTimer(key: string, rawLeft: number, totalMs: number, allowIncrease: boolean): { left: number; total: number; at: number } {
+const MAX_TURN_MS = 60000
+
+/** Seconds with one decimal, for the timer log. */
+const sec = (ms: number) => (Math.round(ms / 100) / 10).toFixed(1)
+
+function readTimer(
+  key: string,
+  rawLeft: number,
+  totalMs: number,
+  rawTimer?: any,
+): { left: number; total: number; at: number; turn: number } {
   const now = Date.now()
   if (!key) {
     heldTimer = null
-    return { left: 0, total: totalMs, at: now }
+    upSeenAt = 0
+    return { left: 0, total: totalMs, at: now, turn: turnSeq }
   }
-  if (!heldTimer || heldTimer.phase !== key || heldTimer.total !== totalMs) {
-    // A new phase or a new turn. One second less: the client already ran for a moment
-    // when we see the change.
-    const start = Math.max(0, totalMs - 1000)
-    heldTimer = { phase: key, value: start, at: now, total: totalMs }
-    if (DEBUG_STATE) console.log(`${stamp()} timer: ${key} starts at ${Math.round(start / 1000)}s`)
+  const clientValue = rawLeft > 0 && rawLeft <= MAX_TURN_MS ? rawLeft : 0
+  // The client fields, so an odd number can be traced to its source.
+  const rawText = () => {
+    const t = rawTimer ?? {}
+    const clock = Number(t.internalNowInEpochMs ?? 0)
+    const skew = clock ? Math.round((Date.now() - clock) / 100) / 10 : 0
+    return `raw {adjusted ${t.adjustedTimeLeftInPhase ?? '-'} · timeLeftInPhase ${t.timeLeftInPhase ?? '-'} · total ${t.totalTimeInPhase ?? '-'} · phase ${t.phase ?? '-'} · clock age ${skew}s}`
+  }
+  if (!heldTimer || heldTimer.phase !== key) {
+    // A new phase, or the first read of this draft. Take the client number when it is
+    // usable, else the length of the turn less one second.
+    const start = clientValue || Math.max(0, totalMs - 1000)
+    heldTimer = { phase: key, value: start, at: now, total: Math.max(1000, start) }
+    turnSeq++
+    upSeenAt = 0
+    console.log(
+      `${stamp()} timer: ${key} starts at ${sec(start)}s (client ${sec(rawLeft)}s, turn ${sec(totalMs)}s) · turn ${turnSeq} · ${rawText()}`,
+    )
+    return { left: start, total: heldTimer.total, at: now, turn: turnSeq }
   }
   let left = Math.max(0, heldTimer.value - (now - heldTimer.at))
-  if (rawLeft > 0 && Math.abs(rawLeft - left) > 2500 && (allowIncrease || rawLeft < left)) {
-    // Trust the client when it is fresh, or when it only moves the timer down.
-    heldTimer = { phase: key, value: rawLeft, at: now, total: totalMs }
-    left = rawLeft
+  if (clientValue > 0 && clientValue < left - 2500) {
+    // The client is ahead of us: follow it down at once.
+    console.log(`${stamp()} timer: follow the client down ${sec(left)}s -> ${sec(clientValue)}s`)
+    heldTimer = { phase: key, value: clientValue, at: now, total: heldTimer.total }
+    left = clientValue
+    upSeenAt = 0
+  } else if (clientValue > 0 && clientValue > left + 3000) {
+    // A higher number in the same phase is either a new turn or a bad read. Take it
+    // only when our count ran out, or when the next read shows it again. One odd
+    // number alone must not move the timer.
+    const confirmed = left <= 1500 || (upSeenAt > 0 && now - upSeenAt < 2500)
+    if (confirmed) {
+      console.log(`${stamp()} timer: new turn at ${sec(clientValue)}s (was ${sec(left)}s) · turn ${turnSeq + 1}`)
+      heldTimer = { phase: key, value: clientValue, at: now, total: Math.max(heldTimer.total, clientValue) }
+      left = clientValue
+      turnSeq++
+      upSeenAt = 0
+    } else {
+      console.log(
+        `${stamp()} timer: client sends ${sec(clientValue)}s, we show ${sec(left)}s · wait for a second read · ${rawText()}`,
+      )
+      upSeenAt = now
+    }
+  } else {
+    upSeenAt = 0
   }
-  return { left, total: heldTimer.total, at: now }
+  return { left, total: heldTimer.total, at: now, turn: turnSeq }
 }
 
 async function tryGet<T>(path: string): Promise<T | null> {
@@ -435,6 +515,32 @@ export async function buildSnapshot(): Promise<Snapshot> {
       if (myCells.has(action.actorCellId)) draftBans.mine.add(bannedId)
       else draftBans.theirs.add(bannedId)
     }
+    // The pick turns in order. The first one shows which team picks first.
+    const pickActions = (session.actions ?? [])
+      .filter((group: any) => Array.isArray(group))
+      .flat()
+      .filter((a: any) => a && a.type === 'pick')
+    const pickSteps: PickStep[] = pickActions.map((a: any): PickStep => {
+      const cellId = Number(a.actorCellId)
+      const isMine = myCells.has(cellId)
+      const player = myTeam.find((p) => p.cellId === cellId)
+      return {
+        cellId,
+        isMine,
+        name: isMine ? player?.summonerName ?? '' : '',
+        championId: Number(a.championId ?? 0),
+        state: a.completed === true ? 'done' : a.isInProgress ? 'now' : 'next',
+      }
+    })
+    const myPickSteps = pickSteps.filter((s) => s.isMine)
+    const nowPick = myPickSteps.findIndex((s) => s.state === 'now')
+    const nextPick = nowPick >= 0 ? nowPick : myPickSteps.findIndex((s) => s.state === 'next')
+    const pickOrder: PickOrder = {
+      side: pickSteps.length ? (pickSteps[0].isMine ? 'first' : 'second') : '',
+      myTurn: nextPick >= 0 ? nextPick + 1 : null,
+      mineCount: myPickSteps.length,
+      steps: pickSteps,
+    }
     const bannedMine = draftBans.mine
     const bannedTheirs = draftBans.theirs
     const myPickAction =
@@ -460,7 +566,6 @@ export async function buildSnapshot(): Promise<Snapshot> {
     // The client names this field adjustedTimeLeftInPhase (seen in a real draft).
     // Age it with internalNowInEpochMs: the client sends a snapshot, not a live value.
     const timerObj = session.timer
-    const internalNow = Number(timerObj?.internalNowInEpochMs ?? 0)
     const readLeft = (t: any) => {
       const base = Number(t?.adjustedTimeLeftInPhase ?? t?.adjustedTimeLeftInMillis ?? t?.timeLeftInPhase ?? 0)
       const nowMs = Number(t?.internalNowInEpochMs ?? 0)
@@ -468,25 +573,16 @@ export async function buildSnapshot(): Promise<Snapshot> {
       return base
     }
     let rawLeft = readLeft(timerObj)
-    const fresh = internalNow === 0 || (Date.now() - internalNow) < 4000
     // During bans the client can send 0. The timer endpoint can still hold the real number.
-    let allowIncrease = fresh
     if (!(rawLeft > 0) && timerPhase) {
       const liveTimer = await tryGet<any>('/lol-champ-select/v1/session/timer')
-      const liveNow = Number(liveTimer?.internalNowInEpochMs ?? 0)
       const liveLeft = readLeft(liveTimer)
-      if (liveLeft > 0) {
-        rawLeft = liveLeft
-        allowIncrease = allowIncrease || liveNow === 0 || (Date.now() - liveNow) < 4000
-      }
+      if (liveLeft > 0) rawLeft = liveLeft
     }
-    // The client keeps the name BAN_PICK for bans and for picks. A new turn starts a
-    // new timer, so the kind and the id of the turn are part of the key.
-    const inProgress = actions.find((a) => a.isInProgress) ?? null
-    const timerKey = timerPhase
-      ? `${timerPhase}|${inProgress ? `${inProgress.type}#${inProgress.id}` : `${PHASE_NAMES[timerPhase] ?? timerPhase}#idle`}`
-      : ''
-    const timer = readTimer(timerKey, rawLeft, totalMs, allowIncrease)
+    // The client keeps the name BAN_PICK for bans and for picks. The key is the phase
+    // alone; a new turn is found by the timer going up, not by the action id.
+    const timer = readTimer(timerPhase, rawLeft, totalMs, timerObj)
+    const timerKey = timerPhase ? `${PHASE_NAMES[timerPhase] ?? timerPhase}#${timer.turn}` : ''
 
     if (DEBUG_STATE) {
       console.log(
@@ -533,6 +629,25 @@ export async function buildSnapshot(): Promise<Snapshot> {
           isPriority: Boolean(b.isPriority),
         }
       })
+    // ARAM champion cards (patch 25.13 and later). The bench only holds the cards that
+    // nobody took yet, so the offered cards come from the subset list. A card is a pick
+    // action of yours that is not complete.
+    let cards: BenchChampion[] = []
+    if (session.allowSubsetChampionPicks) {
+      const subset =
+        (await tryGet<number[]>('/lol-lobby-team-builder/champ-select/v1/subset-champion-list').catch(() => null)) ?? []
+      const banned = new Set<number>([...bannedMine, ...bannedTheirs])
+      cards = subset
+        .map((id) => Number(id))
+        .filter((id) => id > 0 && !banned.has(id))
+        .map((id) => {
+          const champ = champions.find((c) => c.id === id)
+          return { championId: id, name: champ?.name ?? `#${id}`, icon: champ?.icon ?? '', isPriority: false }
+        })
+      if (DEBUG_STATE) {
+        console.log(`${stamp()} ARAM cards: subset ${JSON.stringify(subset)} · bench ${JSON.stringify(bench.map((b) => b.championId))}`)
+      }
+    }
     const benchEnabled =
       Boolean(session.benchEnabled ?? session.isBenchEnabled) || bench.length > 0 || mode.isAram
 
@@ -557,11 +672,14 @@ export async function buildSnapshot(): Promise<Snapshot> {
             planning,
           }
         : null,
+      pickOrder,
+      turnKey: timerKey,
       bans: { mine: [...bannedMine], theirs: [...bannedTheirs] },
       swaps,
       currentPageName: currentPage?.name ?? '',
       benchEnabled,
       bench,
+      cards,
     }
   }
 

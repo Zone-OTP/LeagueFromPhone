@@ -564,6 +564,12 @@ await lcu.PostAsync("/lol-champ-select/v1/session/my-selection/reroll");
 
 The bench list comes from the session, in `benchChampions`. Each item has `championId` and `isPriority`.
 
+ARAM has no champion rerolls since patch 25.13. The game gives each player two champion
+cards, and a third card is rare (the "Blessed Card"). Your own card is your champion in
+`myTeam`; the cards you do not take are in `benchChampions`. A tap on a card is the bench
+swap call above. The reroll path still answers, but the client has no reroll for the
+champion, so do not show a Reroll button in ARAM.
+
 Make a full rune page and make it active:
 
 TypeScript:
@@ -597,6 +603,7 @@ Notes:
 - A page made this way takes a page slot. Delete the old one with `DELETE /lol-perks/v1/pages/{id}` before you make the next one.
 - To edit a page that already exists, send the same body with `PUT /lol-perks/v1/pages/{id}` instead of `POST`. This updates that page in place and uses no new slot. Set it active afterwards with `PUT /lol-perks/v1/currentpage`.
 - In ARAM: Mayhem the client ignores runes, so the phone hides the rune card.
+- The client's own recommendations come from `GET /lol-perks/v1/recommended-pages/champion/{championId}/position/{position}/map/{mapId}`. The reply is a list of pages with `name`, `primaryPerkStyleId`, `secondaryPerkStyleId`, `selectedPerkIds` and `summonerSpellIds`. An older client answers `GET /lol-perks/v1/recommended-pages-position/champion/{championId}` instead. There is no call that applies a recommendation, so build a page from those 9 ids (the two notes above).
 
 ---
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
 import { getAsset, LcuError, LcuEvents, lcu, readLockfile } from './lcu.js'
 import { buildSnapshot, noteSessionEvent, sessionEvents, stamp, type Snapshot } from './state.js'
-import { applyRunePage, getRuneTree } from './runes.js'
+import { applyRunePage, getRecommendedPages, getRuneTree } from './runes.js'
 import { lanUrls, pickUrl, printQr } from './qr.js'
 
 const PORT = Number(process.env.PORT ?? 3001)
@@ -328,7 +328,7 @@ app.post(
     const localCellId = session.localPlayerCellId
     const phase = String(session.timer?.phase ?? '')
     const mine = ((session.actions ?? []).flat() as any[]).filter((a) => a.actorCellId === localCellId)
-    const active = mine.find((a) => a.isInProgress && !a.completed) ?? null
+    let active = mine.find((a) => a.isInProgress && !a.completed) ?? null
     // Not your turn: your next ban or pick action is still waiting.
     const pending =
       mine
@@ -379,6 +379,12 @@ app.post(
         }
       }
       return { ok: true, hovered: false, how: 'none', actionId: target?.id ?? null, completed: false, planning: true }
+    }
+
+    // ARAM: every player takes a champion card at the same time, so the pick action can be
+    // open without being a turn of its own. Take that action when the cards are offered.
+    if (!active && session.allowSubsetChampionPicks && myPick) {
+      active = myPick
     }
 
     if (!active) {
@@ -473,6 +479,18 @@ app.post(
 app.get(
   '/api/runes/tree',
   handler(async () => ({ styles: await getRuneTree() })),
+)
+
+/** The client's rune recommendations for my champion and lane. */
+app.get(
+  '/api/runes/recommended',
+  handler(async (req) => {
+    const championId = Number(req.query.championId)
+    if (!Number.isInteger(championId) || championId <= 0) throw new Error('championId is required')
+    const position = String(req.query.position ?? '')
+    const mapId = Number(req.query.mapId) || 11
+    return { pages: await getRecommendedPages(championId, position, mapId) }
+  }),
 )
 
 /** Make a full rune page and make it the active page. */

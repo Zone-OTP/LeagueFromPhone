@@ -3,6 +3,15 @@
  * Usage: npm run mock   (writes /tmp/lol-mock/lockfile)
  * Then:  LCU_LOCKFILE=/tmp/lol-mock/lockfile npm start
  * Mode:  MOCK_MODE=classic|aram|mayhem npm run mock
+ *
+ * This mock is strict on purpose:
+ * - a path it does not know answers 404, so a wrong path fails the test
+ * - a wrong method answers 405
+ * - a body with missing or wrong fields answers 400 with a message
+ * A real draft is cut into turns. MOCK_STEP picks the turn:
+ *   0..9  bans, 10 is the first pick (your team picks first), 19 is the last pick.
+ * POST /mock/phase {"step":14} moves to another turn and restarts the turn timer.
+ * MOCK_PHASE=planning shows the planning step (before the bans).
  */
 import fs from 'node:fs'
 import https from 'node:https'
@@ -14,62 +23,177 @@ const DIR = '/tmp/lol-mock'
 const CERT = `${DIR}/cert.pem`
 const KEY = `${DIR}/key.pem`
 const MODE = process.env.MOCK_MODE ?? 'classic'
+// The length of one ban or pick turn, as the client counts it.
+const TURN_MS = 30000
+// MOCK_TIMER=0: the client sends 0 for the time left (seen in real bans).
+const TIMER_ZERO = process.env.MOCK_TIMER === '0'
+// MOCK_LOBBY_ONLY=1: the lobby alone, with no draft.
+const LOBBY_ONLY = process.env.MOCK_LOBBY_ONLY === '1'
+const PLANNING = process.env.MOCK_PHASE === 'planning'
+// MOCK_NO_ACTION=1: the draft has no action for me yet.
+const NO_ACTION = process.env.MOCK_NO_ACTION === '1'
 
 // Real champion ids, so names and pictures match the game data.
 const CHAMPIONS = [
   [103, 'Ahri'], [84, 'Akali'], [157, 'Yasuo'], [99, 'Lux'], [222, 'Jinx'], [412, 'Thresh'],
   [64, 'Lee Sin'], [122, 'Darius'], [81, 'Ezreal'], [55, 'Katarina'], [89, 'Leona'],
   [112, 'Viktor'], [238, 'Zed'], [267, 'Nami'], [86, 'Garen'], [875, 'Sett'],
+  [24, 'Jax'], [17, 'Teemo'], [91, 'Talon'], [555, 'Pyke'], [58, 'Renekton'], [51, 'Caitlyn'],
+  [13, 'Ryze'], [62, 'Wukong'], [14, 'Sion'],
 ]
+const ALL_IDS = CHAMPIONS.map(([id]) => id)
 
-const SR_TEAM = [
-  { cellId: 0, gameName: 'You', tagLine: 'EUW', championId: 103, assignedPosition: 'MIDDLE', spell1Id: 4, spell2Id: 14, championPickIntent: 0 },
-  { cellId: 1, gameName: 'JungleMain', tagLine: 'EUW', championId: 64, assignedPosition: 'JUNGLE', spell1Id: 4, spell2Id: 11, championPickIntent: 0 },
-  { cellId: 2, gameName: 'TopGap', tagLine: 'EUW', championId: 0, assignedPosition: 'TOP', spell1Id: 4, spell2Id: 12, championPickIntent: 122 },
-  { cellId: 3, gameName: 'AdcDiff', tagLine: 'EUW', championId: 0, assignedPosition: 'BOTTOM', spell1Id: 4, spell2Id: 7, championPickIntent: 0 },
-  { cellId: 4, gameName: 'WardBot', tagLine: 'EUW', championId: 0, assignedPosition: 'UTILITY', spell1Id: 4, spell2Id: 3, championPickIntent: 0 },
-]
+// Turn order is the real Summoner's Rift order. MOCK_SIDE=red puts the enemy first.
+const MY_CELLS = [0, 1, 2, 3, 4]
+const BLUE_FIRST = process.env.MOCK_SIDE !== 'red'
+const BAN_ORDER = BLUE_FIRST ? [0, 5, 1, 6, 2, 7, 3, 8, 4, 9] : [5, 0, 6, 1, 7, 2, 8, 3, 9, 4]
+const PICK_ORDER = BLUE_FIRST ? [0, 5, 6, 1, 2, 7, 8, 3, 4, 9] : [5, 0, 1, 6, 7, 2, 3, 8, 9, 4]
+const BAN_TURNS = BAN_ORDER.map((cell) => ({ type: 'ban', cell }))
+const PICK_TURNS = PICK_ORDER.map((cell) => ({ type: 'pick', cell }))
+const TURNS = [...BAN_TURNS, ...PICK_TURNS]
+const BAN_IDS = [24, 17, 91, 555, 58, 51, 13, 62, 14, 81]
+const PICK_IDS = { 0: 103, 1: 64, 2: 122, 3: 222, 4: 412, 5: 84, 6: 157, 7: 99, 8: 238, 9: 267 }
+const FIRST_PICK_STEP = BAN_TURNS.length
 
-const ARAM_TEAM = [
-  { cellId: 0, gameName: 'You', tagLine: 'EUW', championId: 103, assignedPosition: '', spell1Id: 4, spell2Id: 32, championPickIntent: 0 },
-  { cellId: 1, gameName: 'JungleMain', tagLine: 'EUW', championId: 64, assignedPosition: '', spell1Id: 4, spell2Id: 32, championPickIntent: 0 },
-  { cellId: 2, gameName: 'TopGap', tagLine: 'EUW', championId: 122, assignedPosition: '', spell1Id: 32, spell2Id: 13, championPickIntent: 0 },
-  { cellId: 3, gameName: 'AdcDiff', tagLine: 'EUW', championId: 222, assignedPosition: '', spell1Id: 4, spell2Id: 7, championPickIntent: 0 },
-  { cellId: 4, gameName: 'WardBot', tagLine: 'EUW', championId: 412, assignedPosition: '', spell1Id: 4, spell2Id: 21, championPickIntent: 0 },
-]
+let step = Number(process.env.MOCK_STEP ?? FIRST_PICK_STEP)
+let turnStartedAt = Date.now()
+const chosen = new Map() // action id -> champion id (hover or lock)
+const done = new Set() // action ids the client accepted as locked
 
 let accepted = false
 let searching = false
 let rerolls = 0
-let bench = [157, 99, 238]
+// ARAM champion cards: the game gives two cards, and a third one is rare.
+// Until you take a card your champion is 0 and the client offers the whole set.
+// The cards you do not take go to the bench. MOCK_CARDS=3 adds the rare third card.
+const ARAM_POOL = process.env.MOCK_CARDS === '3' ? [103, 157, 99, 238] : [103, 157, 99]
+let aramChampion = 0
+let aramTaken = false
+let bench = []
 let myChampion = 103
-// MOCK_PHASE=ban|planning|pick: the state of your own action in the draft.
-const PHASE = process.env.MOCK_PHASE ?? 'pick'
-// POST /mock/phase {"phase":"ban"} moves the draft on, to test the switch of turns.
-let phaseOverride = null
-// The mock timer counts down, so a test shows real seconds. A new phase starts it again.
-const PHASE_MS = 22000
-// MOCK_TIMER=0: the client sends 0 for the time left (seen in real bans).
-const TIMER_ZERO = process.env.MOCK_TIMER === '0'
-// MOCK_NO_ACTION=1: the draft has no action for me yet (the planning step).
-const NO_ACTION = process.env.MOCK_NO_ACTION === '1'
-let phaseStartedAt = Date.now()
-const timeLeft = (startMs) => (TIMER_ZERO ? 0 : Math.max(0, startMs - (Date.now() - phaseStartedAt)))
-let myActionChamp = 0
-let myActionDone = false
-// Bans I locked, so the session ban list grows like it does in a real draft.
-const myBans = []
+let positionSwaps = [
+  { id: 11, cellId: 2, state: 'AVAILABLE' },
+  { id: 12, cellId: 3, state: 'RECEIVED' },
+  // A lane swap the client refuses, to test the error path.
+  { id: 13, cellId: 4, state: 'INVALID' },
+]
+// A champion trade, for the second swap button.
+let trades = [{ id: 31, cellId: 2, state: 'AVAILABLE' }]
+
+const SR_TEAM = [
+  { cellId: 0, gameName: 'You', tagLine: 'EUW', assignedPosition: 'MIDDLE', spell1Id: 4, spell2Id: 14 },
+  { cellId: 1, gameName: 'JungleMain', tagLine: 'EUW', assignedPosition: 'JUNGLE', spell1Id: 4, spell2Id: 11 },
+  { cellId: 2, gameName: 'TopGap', tagLine: 'EUW', assignedPosition: 'TOP', spell1Id: 4, spell2Id: 12 },
+  { cellId: 3, gameName: 'AdcDiff', tagLine: 'EUW', assignedPosition: 'BOTTOM', spell1Id: 4, spell2Id: 7 },
+  { cellId: 4, gameName: 'WardBot', tagLine: 'EUW', assignedPosition: 'UTILITY', spell1Id: 4, spell2Id: 3 },
+]
+const SR_ENEMY = [
+  { cellId: 5, gameName: '', tagLine: '', assignedPosition: 'TOP', spell1Id: 4, spell2Id: 14 },
+  { cellId: 6, gameName: '', tagLine: '', assignedPosition: 'JUNGLE', spell1Id: 4, spell2Id: 11 },
+  { cellId: 7, gameName: '', tagLine: '', assignedPosition: 'MIDDLE', spell1Id: 4, spell2Id: 12 },
+  { cellId: 8, gameName: '', tagLine: '', assignedPosition: 'BOTTOM', spell1Id: 4, spell2Id: 7 },
+  { cellId: 9, gameName: '', tagLine: '', assignedPosition: 'UTILITY', spell1Id: 4, spell2Id: 21 },
+]
+const ARAM_TEAM = [
+  { cellId: 0, gameName: 'You', tagLine: 'EUW', assignedPosition: '', spell1Id: 4, spell2Id: 32 },
+  { cellId: 1, gameName: 'JungleMain', tagLine: 'EUW', assignedPosition: '', spell1Id: 4, spell2Id: 32 },
+  { cellId: 2, gameName: 'TopGap', tagLine: 'EUW', assignedPosition: '', spell1Id: 32, spell2Id: 13 },
+  { cellId: 3, gameName: 'AdcDiff', tagLine: 'EUW', assignedPosition: '', spell1Id: 4, spell2Id: 7 },
+  { cellId: 4, gameName: 'WardBot', tagLine: 'EUW', assignedPosition: '', spell1Id: 4, spell2Id: 21 },
+]
+
+const timeLeft = () => (TIMER_ZERO ? 0 : Math.max(0, TURN_MS - (Date.now() - turnStartedAt)))
+
+function timer() {
+  return {
+    phase: PLANNING ? 'PLANNING' : 'BAN_PICK',
+    adjustedTimeLeftInPhase: timeLeft(),
+    totalTimeInPhase: TURN_MS,
+    internalNowInEpochMs: Date.now(),
+  }
+}
+
+/** All 20 actions of the draft, like the client sends: done, now, or later. */
+function actions() {
+  return TURNS.map((turn, index) => {
+    const id = index + 1
+    const completed = !PLANNING && (index < step || done.has(id))
+    const isInProgress = !PLANNING && !completed && index === step
+    let championId = 0
+    if (completed) championId = turn.type === 'ban' ? BAN_IDS[index] : PICK_IDS[turn.cell]
+    if (chosen.has(id)) championId = chosen.get(id)
+    return {
+      id,
+      actorCellId: turn.cell,
+      type: turn.type,
+      championId,
+      completed,
+      isInProgress,
+      isAllyAction: MY_CELLS.includes(turn.cell),
+    }
+  })
+}
+
+function bannedIds() {
+  return actions()
+    .filter((a) => a.completed && a.type === 'ban' && a.championId > 0)
+    .map((a) => a.championId)
+}
+
+function championsOn(team) {
+  const picks = new Map(
+    actions()
+      .filter((a) => a.type === 'pick' && a.completed && a.championId > 0)
+      .map((a) => [a.actorCellId, a.championId]),
+  )
+  return team.map((p) => ({ ...p, championId: picks.get(p.cellId) ?? 0, championPickIntent: 0 }))
+}
+
+/** ARAM: every player picks at the same time. Your card pick is one pick action. */
+function aramActions() {
+  const mine = {
+    id: 900,
+    actorCellId: 0,
+    championId: aramChampion,
+    type: 'pick',
+    completed: aramTaken,
+    isInProgress: !aramTaken,
+    isAllyAction: true,
+  }
+  const others = ARAM_TEAM.slice(1).map((player, index) => ({
+    id: 901 + index,
+    actorCellId: player.cellId,
+    championId: PICK_IDS[player.cellId] ?? 84,
+    type: 'pick',
+    completed: true,
+    isInProgress: false,
+    isAllyAction: true,
+  }))
+  return [mine, ...others]
+}
 
 function session() {
+  const list = actions()
+  const mineBans = list
+    .filter((a) => a.type === 'ban' && a.completed && MY_CELLS.includes(a.actorCellId))
+    .map((a) => a.championId)
+  const theirBans = list
+    .filter((a) => a.type === 'ban' && a.completed && !MY_CELLS.includes(a.actorCellId))
+    .map((a) => a.championId)
+
   if (MODE !== 'classic') {
     return {
       localPlayerCellId: 0,
-      timer: { phase: 'BAN_PICK', adjustedTimeLeftInMillis: timeLeft(18000), totalTimeInPhase: 30000 },
-      myTeam: ARAM_TEAM.map((p) => (p.cellId === 0 ? { ...p, championId: myChampion } : p)),
+      timer: timer(),
+      myTeam: ARAM_TEAM.map((p) => (p.cellId === 0 ? { ...p, championId: aramChampion } : { ...p, championId: PICK_IDS[p.cellId] })),
       theirTeam: [{ cellId: 5, gameName: 'Enemy', tagLine: 'EUW', championId: 84, assignedPosition: '', spell1Id: 4, spell2Id: 32 }],
-      actions: [],
+      actions: aramActions().map((a) => [a]),
       bans: { myTeamBans: [], theirTeamBans: [] },
       benchEnabled: true,
+      // The client offers the cards until you take one.
+      allowSubsetChampionPicks: !aramTaken,
+      allowRerolling: false,
+      rerollsRemaining: 0,
       benchChampions: bench.map((championId) => ({ championId, isPriority: championId === 99 })),
       trades: [
         { id: 21, cellId: 1, state: 'RECEIVED' },
@@ -79,43 +203,20 @@ function session() {
       positionSwaps: [],
     }
   }
-  const now = phaseOverride ?? PHASE
-  const banPhase = now === 'ban' || now === 'waitban'
+
   return {
     localPlayerCellId: 0,
-    timer: {
-      phase: now === 'planning' ? 'PLANNING' : 'BAN_PICK',
-      adjustedTimeLeftInMillis: timeLeft(PHASE_MS),
-      totalTimeInPhase: 30000,
-    },
-    myTeam: banPhase ? SR_TEAM.map((p) => ({ ...p, championId: 0 })) : SR_TEAM,
-    theirTeam: banPhase
-      ? [
-          { cellId: 5, gameName: '', tagLine: '', championId: 84, assignedPosition: 'TOP', spell1Id: 4, spell2Id: 14 },
-          { cellId: 6, gameName: '', tagLine: '', championId: 157, assignedPosition: 'MIDDLE', spell1Id: 4, spell2Id: 12 },
-        ]
-      : [{ cellId: 5, gameName: 'Enemy', tagLine: 'EUW', championId: 0, assignedPosition: '', spell1Id: 4, spell2Id: 14 }],
+    timer: timer(),
+    myTeam: NO_ACTION ? championsOn(SR_TEAM).map((p) => ({ ...p, championId: 0 })) : championsOn(SR_TEAM),
+    theirTeam: championsOn(SR_ENEMY),
+    // Bans come first, then picks, each action in its own group like the real client.
     actions: [
-      [
-        { id: 1, actorCellId: 2, type: 'ban', championId: 0, completed: true, isInProgress: false, isAllyAction: true },
-        {
-          id: 2,
-          actorCellId: 0,
-          type: banPhase ? 'ban' : 'pick',
-          championId: myActionChamp,
-          completed: myActionDone,
-          isInProgress: now !== 'planning' && now !== 'waitban',
-          isAllyAction: true,
-        },
-        { id: 3, actorCellId: 0, type: 'pick', championId: 0, completed: false, isInProgress: false, isAllyAction: true },
-      ].filter((action) => !NO_ACTION || action.actorCellId !== 0),
+      ...list.filter((a) => a.type === 'ban').map((a) => [a]),
+      ...list.filter((a) => a.type === 'pick').map((a) => [a]),
     ],
-    bans: { myTeamBans: [157, ...myBans], theirTeamBans: [24, 0, 0, 0, 0] },
-    positionSwaps: [
-      { id: 11, cellId: 2, state: 'AVAILABLE' },
-      { id: 12, cellId: 3, state: 'RECEIVED' },
-    ],
-    trades: [],
+    bans: { myTeamBans: mineBans, theirTeamBans: theirBans },
+    positionSwaps,
+    trades,
     benchEnabled: false,
     benchChampions: [],
   }
@@ -152,7 +253,6 @@ const SPELL_LIST = [
   spell(14, 'Ignite', [...SR, ...ARAM], 'SummonerDot'),
   spell(21, 'Barrier', [...SR, ...ARAM], 'SummonerBarrier'),
   spell(32, 'Mark', ARAM, 'SummonerSnowball'),
-  spell(35, 'Disabled Summoner Spells', ['ARAM'], 'SummonerDarkStarChampSelect1'),
 ]
 
 const perk = (id, name) => ({ id, name, iconPath: `/lol-game-data/assets/v1/perk-images/Perks/${id}.png`, shortDesc: name })
@@ -208,9 +308,17 @@ function perkStyles() {
   }
 }
 
+let pages = [
+  { id: 1, name: 'Ahri electrocute', current: true, selectedPerkIds: [8112, 8126, 8137, 8135, 8224, 8210, 5008, 5008, 5001] },
+  { id: 2, name: 'Ahri aery', current: false, selectedPerkIds: [8214, 8224, 8210, 8237, 8304, 8345, 5008, 5010, 5011] },
+  { id: 3, name: 'Scaling', current: false, selectedPerkIds: [8005, 9101, 9104, 8014, 8446, 8451, 5001, 5001, 5011] },
+]
+let currentPageId = 1
+
 const routes = {
   '/lol-gameflow/v1/gameflow-phase': () => (accepted ? 'ChampSelect' : 'Matchmaking'),
   '/lol-gameflow/v1/session': () => ({
+    phase: accepted ? 'ChampSelect' : 'Matchmaking',
     map: { id: MODE === 'classic' ? 11 : 12, gameMode: MODE === 'classic' ? 'CLASSIC' : MODE === 'mayhem' ? 'KIWI' : 'ARAM' },
     gameData: { queue: { id: MODE === 'classic' ? 420 : MODE === 'mayhem' ? 2400 : 450 } },
   }),
@@ -247,19 +355,14 @@ const routes = {
     state: accepted ? 'Invalid' : 'InProgress',
     playerResponse: accepted ? 'Accepted' : 'None',
   }),
-  // MOCK_LOBBY_ONLY=1 shows the lobby alone, with no draft.
-  // MOCK_SESSION_404=1 hides the GET, as the real client did during bans.
-  '/lol-champ-select/v1/session': () =>
-    process.env.MOCK_LOBBY_ONLY === '1' || process.env.MOCK_SESSION_404 === '1' ? null : session(),
-  '/lol-champ-select/v1/pickable-champion-ids': () => [1, 103, 64, 122],
+  '/lol-champ-select/v1/session': () => (LOBBY_ONLY ? null : session()),
+  '/lol-champ-select/v1/session/timer': () => timer(),
+  '/lol-champ-select/v1/pickable-champion-ids': () =>
+    ALL_IDS.filter((id) => !bannedIds().includes(id)),
   '/lol-champ-select/v1/bannable-champion-ids': () =>
-    CHAMPIONS.map(([id]) => id).filter((id) => id !== 157),
-  '/lol-perks/v1/pages': () => [
-    { id: 1, name: 'Ahri electrocute', current: true, selectedPerkIds: [8112] },
-    { id: 2, name: 'Ahri aery', current: false, selectedPerkIds: [8214] },
-    { id: 3, name: 'Scaling', current: false, selectedPerkIds: [8005] },
-  ],
-  '/lol-perks/v1/currentpage': () => ({ id: 1, name: 'Ahri electrocute' }),
+    ALL_IDS.filter((id) => !bannedIds().includes(id)),
+  '/lol-perks/v1/pages': () => pages,
+  '/lol-perks/v1/currentpage': () => ({ id: currentPageId, name: pages.find((p) => p.id === currentPageId)?.name ?? '' }),
   '/lol-perks/v1/perks': () => PERKS.map(([id, name]) => perk(id, name)),
   '/lol-game-data/assets/v1/perkstyles.json': perkStyles,
   '/lol-game-data/assets/v1/summoner-spells.json': () => SPELL_LIST,
@@ -272,171 +375,314 @@ const routes = {
     })),
 }
 
+const isNumber = (value) => typeof value === 'number' && Number.isFinite(value)
+const isIdList = (value) => Array.isArray(value) && value.length > 0 && value.every((id) => isNumber(id) && id > 0)
+
 const server = https.createServer(
   { cert: fs.readFileSync(CERT), key: fs.readFileSync(KEY) },
-  (req, res) => {
+  async (req, res) => {
     const url = new URL(req.url, 'https://127.0.0.1')
     const path = url.pathname
+    const method = req.method
     const send = (code, body) => {
       res.writeHead(code, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify(body))
+      res.end(body === undefined ? '' : JSON.stringify(body))
     }
+    const fail = (code, message) => send(code, { message })
+    const readBody = () =>
+      new Promise((resolve, reject) => {
+        let raw = ''
+        req.on('data', (chunk) => {
+          raw += chunk
+          if (raw.length > 100000) reject(new Error('body too big'))
+        })
+        req.on('end', () => {
+          if (!raw) return resolve({})
+          try {
+            resolve(JSON.parse(raw))
+          } catch {
+            reject(new Error('body is not JSON'))
+          }
+        })
+        req.on('error', reject)
+      })
+    const log = (text) => console.log(`mock ${method} ${path} ${text}`)
     const image = (label) => {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
       res.end(svg(label))
     }
 
-    if (path.startsWith('/lol-game-data/assets/v1/champion-icons/')) {
-      const id = Number(path.split('/').pop().replace('.png', ''))
-      image(CHAMPIONS.find(([champId]) => champId === id)?.[1] ?? '?')
-      return
-    }
-    if (path.startsWith('/lol-game-data/assets/v1/perk-images/')) {
-      image(path.split('/').pop().replace(/\.[a-z]+$/, ''))
-      return
-    }
-    if (path.startsWith('/lol-game-data/assets/DATA/Spells/')) {
-      image(path.split('/').pop().replace(/\.[a-z]+$/, '').replace('Summoner', ''))
-      return
-    }
-    if (req.method === 'POST' && path === '/lol-matchmaking/v1/ready-check/accept') {
-      accepted = true
-      send(200, {})
-      return
-    }
-    if (req.method === 'POST' && path === '/lol-lobby/v2/lobby/matchmaking/search') {
-      searching = true
-      console.log('Find match: search started')
-      send(204, {})
-      return
-    }
-    if (req.method === 'DELETE' && path === '/lol-lobby/v2/lobby/matchmaking/search') {
-      searching = false
-      console.log('Find match: search cancelled')
-      send(204, {})
-      return
-    }
-    if (req.method === 'POST' && path === '/mock/phase') {
-      let body = ''
-      req.on('data', (chunk) => (body += chunk))
-      req.on('end', () => {
-        phaseOverride = JSON.parse(body || '{}').phase ?? null
-        phaseStartedAt = Date.now()
-        console.log('Mock phase ->', phaseOverride)
-        send(204, {})
-        sendSessionEvent()
-      })
-      return
-    }
-    if (req.method === 'PATCH' && path.startsWith('/lol-champ-select/v1/session/actions/')) {
-      let body = ''
-      req.on('data', (chunk) => (body += chunk))
-      req.on('end', () => {
-        const data = JSON.parse(body || '{}')
-        console.log('Action patch:', body)
-        if (Number(data.championId) > 0) myActionChamp = Number(data.championId)
-        if (data.completed === true) {
-          if (!myActionChamp) {
-            send(400, { message: 'Pick a champion first' })
-            return
+    try {
+      // --- pictures ---
+      if (method === 'GET' && path.startsWith('/lol-game-data/assets/v1/champion-icons/')) {
+        const id = Number(path.split('/').pop().replace('.png', ''))
+        return image(CHAMPIONS.find(([champId]) => champId === id)?.[1] ?? '?')
+      }
+      if (method === 'GET' && path.startsWith('/lol-game-data/assets/v1/perk-images/')) {
+        return image(path.split('/').pop().replace(/\.[a-z]+$/, ''))
+      }
+      if (method === 'GET' && path.startsWith('/lol-game-data/assets/DATA/Spells/')) {
+        return image(path.split('/').pop().replace(/\.[a-z]+$/, '').replace('Summoner', ''))
+      }
+
+      // --- test controls (not part of the League client) ---
+      if (method === 'POST' && path === '/mock/phase') {
+        const body = await readBody()
+        if (body.step !== undefined && body.step !== null) {
+          const next = Number(body.step)
+          if (!Number.isInteger(next) || next < 0 || next >= TURNS.length) {
+            return fail(400, `step must be 0..${TURNS.length - 1}`)
           }
-          myActionDone = true
-          const current = phaseOverride ?? PHASE
-          if ((current === 'ban' || current === 'waitban') && !myBans.includes(myActionChamp)) {
-            myBans.push(myActionChamp)
-          }
+          step = next
+          turnStartedAt = Date.now()
+          log(`step -> ${step} (${TURNS[step].type} by cell ${TURNS[step].cell})`)
+        } else if (body.next === true) {
+          step = Math.min(TURNS.length - 1, step + 1)
+          turnStartedAt = Date.now()
+          log(`step -> ${step} (${TURNS[step].type} by cell ${TURNS[step].cell})`)
+        } else {
+          return fail(400, 'send {"step": n} or {"next": true}')
         }
-        send(204, {})
-      })
-      return
-    }
-    if (
-      req.method === 'POST' &&
-      /^\/lol-champ-select\/v1\/session\/actions\/\d+\/complete$/.test(path)
-    ) {
-      if (!myActionChamp) {
-        send(400, { message: 'Pick a champion first' })
-        return
+        sendSessionEvent()
+        return send(204)
       }
-      myActionDone = true
-      const current = phaseOverride ?? PHASE
-      if ((current === 'ban' || current === 'waitban') && !myBans.includes(myActionChamp)) {
-        myBans.push(myActionChamp)
+
+      // --- queue ---
+      if (method === 'POST' && path === '/lol-matchmaking/v1/ready-check/accept') {
+        accepted = true
+        log('accepted')
+        return send(204)
       }
-      console.log('Action complete:', path)
-      send(204, {})
-      return
-    }
-    if (req.method === 'PATCH' && path === '/lol-champ-select/v1/session/my-selection') {
-      let body = ''
-      req.on('data', (chunk) => (body += chunk))
-      req.on('end', () => {
-        const data = JSON.parse(body || '{}')
-        console.log('Hover patch:', body)
-        if (Number(data.championId) > 0) myChampion = Number(data.championId)
-        send(204, {})
-      })
-      return
-    }
-    if (req.method === 'POST' && path === '/lol-champ-select/v1/session/my-selection/reroll') {
-      rerolls += 1
-      myChampion = CHAMPIONS[rerolls % CHAMPIONS.length][0]
-      send(204, {})
-      return
-    }
-    if (req.method === 'POST' && path.startsWith('/lol-champ-select/v1/session/bench/swap/')) {
-      const wanted = Number(path.split('/').pop())
-      if (bench.includes(wanted)) {
-        bench = bench.filter((id) => id !== wanted).concat([myChampion])
-        myChampion = wanted
-        send(204, {})
-      } else {
-        send(400, { message: 'Champion is not on the bench' })
+      if (method === 'POST' && path === '/lol-matchmaking/v1/ready-check/decline') {
+        accepted = false
+        return send(204)
       }
-      return
-    }
-    if (req.method === 'POST' && path === '/lol-perks/v1/pages') {
-      let body = ''
-      req.on('data', (chunk) => (body += chunk))
-      req.on('end', () => {
-        console.log('New rune page:', body)
-        send(200, { id: 99, ...JSON.parse(body || '{}') })
-      })
-      return
-    }
-    if (req.method === 'PUT' && (path === '/lol-perks/v1/currentpage' || path.startsWith('/lol-perks/v1/pages/'))) {
-      send(204, {})
-      return
-    }
-    if (req.method === 'DELETE') {
-      send(204, {})
-      return
-    }
-    const route = routes[path]
-    if (route && req.method === 'GET') {
-      const value = route()
-      if (value === null) {
-        send(404, { message: 'Not found' })
-        return
+      if (method === 'POST' && path === '/lol-lobby/v2/lobby/matchmaking/search') {
+        if (accepted) return fail(400, 'You cannot start a search inside a draft')
+        searching = true
+        log('search started')
+        return send(204)
       }
-      send(200, value)
-      return
+      if (method === 'DELETE' && path === '/lol-lobby/v2/lobby/matchmaking/search') {
+        if (!searching) return fail(404, 'There is no search to cancel')
+        searching = false
+        log('search cancelled')
+        return send(204)
+      }
+
+      // --- ARAM champion cards (patch 25.13 and later) ---
+      if (path === '/lol-lobby-team-builder/champ-select/v1/subset-champion-list') {
+        if (method !== 'GET') return fail(405, 'Only GET is allowed here')
+        if (MODE === 'classic') return fail(404, 'There is no pickable subset in this mode')
+        if (aramTaken) return fail(404, 'There is no available pickable subset champion data now')
+        return send(200, ARAM_POOL)
+      }
+
+      // --- draft actions ---
+      const actionMatch = path.match(/^\/lol-champ-select\/v1\/session\/actions\/(\d+)$/)
+      if (method === 'PATCH' && actionMatch) {
+        const id = Number(actionMatch[1])
+        const listForMode = MODE === 'classic' ? actions() : aramActions()
+        const action = listForMode.find((a) => a.id === id)
+        if (!action) return fail(404, `No action #${id} in this draft`)
+        const body = await readBody()
+        const championId = Number(body.championId)
+        if (!isNumber(championId) || championId < 0) return fail(400, 'championId must be a number')
+        if (championId > 0 && !ALL_IDS.includes(championId)) return fail(400, `Champion ${championId} does not exist`)
+        if (championId > 0 && action.type === 'ban' && bannedIds().includes(championId)) {
+          return fail(400, 'That champion is already banned')
+        }
+        if (MODE !== 'classic') {
+          // A card pick: the champion must be one of the offered cards, and a lock takes it.
+          if (action.completed) return fail(400, 'You already took a champion card')
+          if (championId > 0 && !ARAM_POOL.includes(championId)) {
+            return fail(400, `Champion ${championId} is not one of your cards`)
+          }
+          if (championId > 0) aramChampion = championId
+          if (body.completed === true) {
+            if (aramChampion <= 0) return fail(400, 'Pick a champion card first')
+            aramTaken = true
+            bench = ARAM_POOL.filter((championIdOnCard) => championIdOnCard !== aramChampion)
+            log(`aram card taken: ${aramChampion} · bench ${JSON.stringify(bench)}`)
+          }
+          sendSessionEvent()
+          return send(204)
+        }
+        if (body.completed === true) {
+          if (!action.isInProgress) return fail(400, `Action #${id} is not in progress (it is not that turn)`)
+          if (championId <= 0 && !chosen.get(id)) return fail(400, 'Pick a champion first')
+          done.add(id)
+        }
+        if (championId > 0) chosen.set(id, championId)
+        log(`action #${id} champion ${championId} completed ${body.completed === true}`)
+        // A lock ends the turn: the draft moves to the next action, like the real client.
+        if (body.completed === true) {
+          step = Math.min(TURNS.length - 1, step + 1)
+          turnStartedAt = Date.now()
+          log(`turn moves on to step ${step}`)
+        }
+        sendSessionEvent()
+        return send(204)
+      }
+
+      const completeMatch = path.match(/^\/lol-champ-select\/v1\/session\/actions\/(\d+)\/complete$/)
+      if (method === 'POST' && completeMatch) {
+        const id = Number(completeMatch[1])
+        const action = actions().find((a) => a.id === id)
+        if (!action) return fail(404, `No action #${id} in this draft`)
+        if (!action.isInProgress) return fail(400, `Action #${id} is not in progress`)
+        if (!chosen.get(id)) return fail(400, 'Pick a champion first')
+        done.add(id)
+        step = Math.min(TURNS.length - 1, step + 1)
+        turnStartedAt = Date.now()
+        log(`action #${id} completed, turn moves on to step ${step}`)
+        sendSessionEvent()
+        return send(204)
+      }
+
+      if (method === 'PATCH' && path === '/lol-champ-select/v1/session/my-selection') {
+        const body = await readBody()
+        const championId = Number(body.championId ?? 0)
+        const spell1Id = Number(body.spell1Id ?? 0)
+        const spell2Id = Number(body.spell2Id ?? 0)
+        if (body.championId !== undefined) {
+          if (!isNumber(championId) || championId <= 0) return fail(400, 'championId must be a champion id')
+          if (!ALL_IDS.includes(championId)) return fail(400, `Champion ${championId} does not exist`)
+          if (bannedIds().includes(championId)) return fail(400, 'That champion is banned')
+          myChampion = championId
+        } else if (body.spell1Id !== undefined || body.spell2Id !== undefined) {
+          const known = (id) => SPELL_LIST.some((s) => s.id === id)
+          if (!known(spell1Id)) return fail(400, `Unknown spell 1: ${body.spell1Id}`)
+          if (!known(spell2Id)) return fail(400, `Unknown spell 2: ${body.spell2Id}`)
+        } else {
+          return fail(400, 'Send a championId or two spell ids')
+        }
+        log(`selection champion ${championId} spells ${spell1Id}/${spell2Id}`)
+        return send(204)
+      }
+
+      if (method === 'POST' && path === '/lol-champ-select/v1/session/my-selection/reroll') {
+        // ARAM has no champion rerolls since patch 25.13: the game gives champion cards.
+        if (MODE !== 'classic') return fail(403, 'Reroll is not allowed in this game mode')
+        rerolls += 1
+        myChampion = CHAMPIONS[(rerolls + 1) % CHAMPIONS.length][0]
+        log(`reroll -> ${myChampion}`)
+        return send(204)
+      }
+
+      if (method === 'POST' && path.startsWith('/lol-champ-select/v1/session/bench/swap/')) {
+        const wanted = Number(path.split('/').pop())
+        if (!Number.isInteger(wanted)) return fail(400, 'Send a champion id')
+        if (!bench.includes(wanted)) return fail(400, `Champion ${wanted} is not on the bench`)
+        const mineBefore = MODE === 'classic' ? myChampion : aramChampion
+        bench = bench.filter((id) => id !== wanted).concat(mineBefore > 0 ? [mineBefore] : [])
+        if (MODE === 'classic') myChampion = wanted
+        else aramChampion = wanted
+        log(`bench -> ${wanted}`)
+        return send(204)
+      }
+
+      // --- swaps: request | accept | decline | cancel ---
+      const swapMatch = path.match(/^\/lol-champ-select\/v1\/session\/(position-swaps|champion-swaps|trades)\/(\d+)\/(request|accept|decline|cancel)$/)
+      if (method === 'POST' && swapMatch) {
+        const [, kind, rawId, op] = swapMatch
+        const list = kind === 'position-swaps' ? positionSwaps : trades
+        const swap = list.find((s) => s.id === Number(rawId))
+        if (!swap) return fail(404, `No ${kind} with id ${rawId}`)
+        if (op === 'request' && swap.state !== 'AVAILABLE') {
+          return fail(400, `That swap is ${swap.state}, not AVAILABLE`)
+        }
+        swap.state = op === 'request' ? 'SENT' : 'ACCEPTED'
+        log(`${kind} #${rawId} ${op}`)
+        sendSessionEvent()
+        return send(204)
+      }
+
+      // --- runes ---
+      if (method === 'GET' && path.startsWith('/lol-perks/v1/recommended-pages/champion/')) {
+        const rune = (id) => {
+          const found = PERKS.find(([perkId]) => perkId === id)
+          return { id, name: found ? found[1] : `#${id}`, iconPath: `/lol-game-data/assets/v1/perk-images/Perks/${id}.png` }
+        }
+        const page = (primaryPerkStyleId, secondaryPerkStyleId, ids) => ({
+          position: 'MIDDLE',
+          isDefaultPosition: true,
+          isRecommendationOverride: false,
+          keystone: rune(ids[0]),
+          perks: ids.map(rune),
+          primaryPerkStyleId,
+          secondaryPerkStyleId,
+          summonerSpellIds: [4, 14],
+        })
+        return send(200, [
+          page(8100, 8200, [8112, 8126, 8137, 8135, 8224, 8210, 5008, 5008, 5001]),
+          page(8200, 8300, [8214, 8224, 8210, 8237, 8304, 8345, 5008, 5010, 5011]),
+        ])
+      }
+      if (method === 'GET' && path.startsWith('/lol-perks/v1/recommended-pages-position/champion/')) {
+        return fail(404, 'Not found')
+      }
+      if (method === 'POST' && path === '/lol-perks/v1/pages') {
+        const body = await readBody()
+        if (typeof body.name !== 'string' || !body.name.trim()) return fail(400, 'A page needs a name')
+        if (!isNumber(body.primaryPerkStyleId)) return fail(400, 'A page needs primaryPerkStyleId')
+        if (!isNumber(body.subStyleId)) return fail(400, 'A page needs subStyleId')
+        if (!isIdList(body.selectedPerkIds)) return fail(400, 'A page needs selectedPerkIds')
+        const page = { id: Math.max(...pages.map((p) => p.id)) + 1, current: false, ...body }
+        pages = [...pages, page]
+        log(`new page ${page.name}`)
+        return send(200, page)
+      }
+      const pageMatch = path.match(/^\/lol-perks\/v1\/pages\/(\d+)$/)
+      if (method === 'PUT' && pageMatch) {
+        const id = Number(pageMatch[1])
+        const page = pages.find((p) => p.id === id)
+        if (!page) return fail(404, `No rune page ${id}`)
+        const body = await readBody()
+        if (typeof body.name !== 'string' || !body.name.trim()) return fail(400, 'A page needs a name')
+        if (!isIdList(body.selectedPerkIds)) return fail(400, 'A page needs selectedPerkIds')
+        page.name = body.name
+        page.selectedPerkIds = body.selectedPerkIds
+        log(`page ${id} -> ${page.name}`)
+        return send(204)
+      }
+      if (method === 'DELETE' && pageMatch) {
+        const id = Number(pageMatch[1])
+        if (!pages.some((p) => p.id === id)) return fail(404, `No rune page ${id}`)
+        pages = pages.filter((p) => p.id !== id)
+        if (currentPageId === id) currentPageId = pages[0]?.id ?? 0
+        log(`page ${id} deleted`)
+        return send(204)
+      }
+      if (method === 'PUT' && path === '/lol-perks/v1/currentpage') {
+        const body = await readBody()
+        const id = Number(body)
+        if (!Number.isInteger(id)) return fail(400, 'Send the page id as a number')
+        if (!pages.some((p) => p.id === id)) return fail(404, `No rune page ${id}`)
+        currentPageId = id
+        pages = pages.map((p) => ({ ...p, current: p.id === id }))
+        log(`current page -> ${id}`)
+        return send(204)
+      }
+
+      // --- plain reads ---
+      const route = routes[path]
+      if (route) {
+        if (method !== 'GET') return fail(405, `${method} is not allowed on ${path}`)
+        const value = route()
+        if (value === null) return fail(404, 'Not found')
+        return send(200, value)
+      }
+      return fail(404, `The mock has no route ${method} ${path}`)
+    } catch (error) {
+      return fail(400, error instanceof Error ? error.message : 'bad request')
     }
-    if (req.method !== 'GET') {
-      send(204, {})
-      return
-    }
-    send(404, { message: 'Not found' })
   },
 )
 
 const sockets = new Set()
 function sendSessionEvent(type = 'Update') {
-  const frame = JSON.stringify([
-    8,
-    'OnJsonApiEvent',
-    { uri: '/lol-champ-select/v1/session', eventType: type, data: session() },
-  ])
+  const frame = JSON.stringify([8, 'OnJsonApiEvent', { uri: '/lol-champ-select/v1/session', eventType: type, data: session() }])
   for (const socket of sockets) socket.send(frame)
 }
 
@@ -450,4 +696,7 @@ new WebSocketServer({ server }).on('connection', (socket) => {
 server.listen(PORT, '127.0.0.1', () => {
   fs.writeFileSync(`${DIR}/lockfile`, `LeagueClient:1:${PORT}:${PASSWORD}:https`)
   console.log(`Mock League client (${MODE}) on ${PORT}, lockfile at ${DIR}/lockfile`)
+  console.log(
+    `Turn ${step}: ${TURNS[step]?.type} by cell ${TURNS[step]?.cell}${PLANNING ? ' (planning)' : ''}, ${BLUE_FIRST ? 'blue' : 'red'} side is first pick`,
+  )
 })
