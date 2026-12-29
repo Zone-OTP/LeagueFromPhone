@@ -670,6 +670,34 @@ await lcu.PostAsync($"/lol-champ-select/v1/session/champion-swaps/{id}/{op}");
 await lcu.PostAsync($"/lol-champ-select/v1/session/position-swaps/{id}/{op}");
 ```
 
+### Pick order swaps
+
+The client has a separate call for the order of picks. It is not `position-swaps`.
+`position-swaps` changes lanes only.
+
+```ts
+// list: [{ cellId, id, state }], also in the session as pickOrderSwaps
+const swaps = await lcu.get<any>('/lol-champ-select/v1/session/pick-order-swaps')
+// request: {id} is the other player's cellId
+await lcu.post(`/lol-champ-select/v1/session/pick-order-swaps/${cellId}/request`)
+// accept, decline, cancel: {id} is the swap id from the list
+await lcu.post(`/lol-champ-select/v1/session/pick-order-swaps/${swapId}/${op}`)
+```
+
+```csharp
+var swaps = await lcu.GetAsync<JsonElement>("/lol-champ-select/v1/session/pick-order-swaps");
+await lcu.PostAsync($"/lol-champ-select/v1/session/pick-order-swaps/{cellId}/request");
+await lcu.PostAsync($"/lol-champ-select/v1/session/pick-order-swaps/{swapId}/{op}");
+```
+
+Notes:
+- Send no body. The docs list no body for these calls.
+- Keep `cellId` and `swapId` as two separate values. Do not use one for the other.
+- The docs do not list the `state` names for this call. Read them from a live
+  draft before you match on them.
+- These paths come from the LCU docs and are not checked on a live client yet.
+  Run `scripts/probe-lcu.mjs` in a real draft to confirm them.
+
 The Find match button:
 
 ```ts
@@ -690,6 +718,65 @@ Notes:
 - Only the party leader can start the search. `localMember.allowedStartActivity` tells you if you are allowed.
 - Older clients name these `trades` and `swaps`. The app tries the new name, then the old one on a 404.
 - A lane swap is a `position-swaps` row, a champion swap is a `champion-swaps` row. Both list a `cellId`, so you find the teammate in `myTeam` with the same `cellId`.
+
+---
+
+## 13. Invites and mode switch
+
+### Accept an invite
+
+```ts
+// no body; an empty answer means it worked
+await lcu.post(`/lol-lobby/v2/received-invitations/${invitationId}/accept`)
+await lcu.post(`/lol-lobby/v2/received-invitations/${invitationId}/decline`)
+const lobby = await lcu.get<any>('/lol-lobby/v2/lobby') // check the new lobby
+```
+
+```csharp
+await lcu.PostAsync($"/lol-lobby/v2/received-invitations/{invitationId}/accept");
+await lcu.PostAsync($"/lol-lobby/v2/received-invitations/{invitationId}/decline");
+var lobby = await lcu.GetAsync<JsonElement>("/lol-lobby/v2/lobby");
+```
+
+Notes:
+- Do not leave the old lobby first. Send the accept, then check the lobby.
+- Known client error codes: `PARTY_SIZE_LIMIT` (party full),
+  `INVALID_ROLE_TRANSITION` (not allowed from your current state),
+  `INVALID_WHILE_PARTY_IN_ACTION` (party is searching), `INVALID_GAME_VERSION`.
+  Show the client text as it is. Do not guess other error strings.
+
+### Pick a queue
+
+```ts
+const queues = await lcu.get<any[]>('/lol-game-queues/v1/queues')
+const usable = queues.filter((q) => q.queueAvailability === 'Available')
+const ok = usable.find((q) => q.id === queueId && q.allowablePremadeSizes.includes(partySize))
+// phase must be 'None' or 'Lobby'; otherwise refuse
+const phase = await lcu.get<string>('/lol-gameflow/v1/gameflow-phase')
+// stop a running search before a change
+await lcu.del('/lol-lobby/v2/lobby/matchmaking/search')
+await lcu.del('/lol-lobby/v2/lobby')
+await lcu.post('/lol-lobby/v2/lobby', { queueId })
+```
+
+```csharp
+var queues = await lcu.GetAsync<List<JsonElement>>("/lol-game-queues/v1/queues");
+bool ok = queues.Any(q =>
+    q.GetProperty("id").GetInt32() == queueId &&
+    q.GetProperty("queueAvailability").GetString() == "Available" &&
+    q.GetProperty("allowablePremadeSizes").EnumerateArray().Any(s => s.GetInt32() == partySize));
+var phase = await lcu.GetAsync<string>("/lol-gameflow/v1/gameflow-phase");
+bool canSwitch = phase is "None" or "Lobby";
+```
+
+Notes:
+- `queueAvailability` has three known values: `Available`, `PlatformDisabled`,
+  `DoesntMeetRequirements`.
+- `allowablePremadeSizes` is the full list of allowed party sizes. Queue 440
+  Flex is `[1,2,3,5]`, so a party of 4 is not allowed.
+- Do not make a queue list by hand. Read it from the client.
+- Allow a mode switch only in `None` and `Lobby`, and check the phase again
+  right before the call.
 
 ---
 

@@ -12,6 +12,8 @@ export type SessionPlayer = {
   championPickIntent: number
   spell1Id: number
   spell2Id: number
+  /** 1 for the first pick of your team, 2 for the second, ... 0 when unknown. */
+  pickIndex: number
 }
 
 export type Swap = {
@@ -19,7 +21,7 @@ export type Swap = {
   cellId: number | null
   state: string
   fromName: string | null
-  kind: 'position' | 'champion'
+  kind: 'position' | 'champion' | 'order'
   /** in: they asked you. out: you asked them. */
   direction: 'in' | 'out' | 'none'
 }
@@ -83,7 +85,7 @@ export type Snapshot = {
   phase: string
   summonerName: string
   mode: Mode
-  readyCheck: { state: string; playerResponse: string } | null
+  readyCheck: { state: string; playerResponse: string; timer: number } | null
   lobby: Lobby | null
   champSelect: {
     phase: string
@@ -108,6 +110,8 @@ export type Snapshot = {
     pickOrder: PickOrder
     /** The name of the turn now. A new turn starts a new timer. */
     turnKey: string
+    /** Planning phase, no pick done yet: pick order can change. */
+    canSwapOrder: boolean
     bans: { mine: number[]; theirs: number[] }
     swaps: Swap[]
     currentPageName: string
@@ -263,6 +267,7 @@ function mapTeam(
     championPickIntent: p.championPickIntent ?? 0,
     spell1Id: p.spell1Id ?? 0,
     spell2Id: p.spell2Id ?? 0,
+    pickIndex: 0,
   }))
 }
 
@@ -477,9 +482,12 @@ export async function buildSnapshot(): Promise<Snapshot> {
   const summoner = await tryGet<{ displayName?: string; gameName?: string }>(
     '/lol-summoner/v1/current-summoner',
   )
-  const readyCheck = await tryGet<{ state: string; playerResponse: string }>(
+  const readyRaw = await tryGet<{ state?: string; playerResponse?: string; timer?: number }>(
     '/lol-matchmaking/v1/ready-check',
   )
+  const readyCheck = readyRaw
+    ? { state: String(readyRaw.state ?? ''), playerResponse: String(readyRaw.playerResponse ?? ''), timer: Number(readyRaw.timer ?? 0) }
+    : null
   const mode = readMode(gameflow)
   const lobby = await readLobby().catch(() => null)
 
@@ -532,6 +540,14 @@ export async function buildSnapshot(): Promise<Snapshot> {
         state: a.completed === true ? 'done' : a.isInProgress ? 'now' : 'next',
       }
     })
+    // The pick order of your team: 1st pick, 2nd pick, ... for each player.
+    const myPickCells = pickSteps.filter((s) => s.isMine).map((s) => s.cellId)
+    for (const p of myTeam) {
+      const at = myPickCells.indexOf(p.cellId)
+      p.pickIndex = at >= 0 ? at + 1 : 0
+    }
+    // Pick order swaps are open in the planning step only, before any pick is done.
+    const canSwapOrder = timerPhase === 'PLANNING' && pickActions.every((a: any) => a.completed !== true)
     const myPickSteps = pickSteps.filter((s) => s.isMine)
     const nowPick = myPickSteps.findIndex((s) => s.state === 'now')
     const nextPick = nowPick >= 0 ? nowPick : myPickSteps.findIndex((s) => s.state === 'next')
@@ -607,9 +623,11 @@ export async function buildSnapshot(): Promise<Snapshot> {
         direction: state === 'RECEIVED' ? 'in' : state === 'SENT' ? 'out' : 'none',
       }
     }
+    const orderSwapRows = Array.isArray(session.pickOrderSwaps) ? session.pickOrderSwaps : []
     const swaps: Swap[] = [
       ...(session.positionSwaps ?? []).filter((s: any) => s && typeof s.id === 'number').map((s: any) => toSwap(s, 'position')),
       ...(session.trades ?? []).filter((s: any) => s && typeof s.id === 'number').map((s: any) => toSwap(s, 'champion')),
+      ...orderSwapRows.filter((s: any) => s && typeof s.id === 'number').map((s: any) => toSwap(s, 'order')),
     ]
 
     let pickableIds: number[] = []
@@ -674,6 +692,7 @@ export async function buildSnapshot(): Promise<Snapshot> {
         : null,
       pickOrder,
       turnKey: timerKey,
+      canSwapOrder,
       bans: { mine: [...bannedMine], theirs: [...bannedTheirs] },
       swaps,
       currentPageName: currentPage?.name ?? '',

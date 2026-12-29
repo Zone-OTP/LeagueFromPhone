@@ -49,8 +49,14 @@ const BLUE_FIRST = process.env.MOCK_SIDE !== 'red'
 const BAN_ORDER = BLUE_FIRST ? [0, 5, 1, 6, 2, 7, 3, 8, 4, 9] : [5, 0, 6, 1, 7, 2, 8, 3, 9, 4]
 const PICK_ORDER = BLUE_FIRST ? [0, 5, 6, 1, 2, 7, 8, 3, 4, 9] : [5, 0, 1, 6, 7, 2, 3, 8, 9, 4]
 const BAN_TURNS = BAN_ORDER.map((cell) => ({ type: 'ban', cell }))
-const PICK_TURNS = PICK_ORDER.map((cell) => ({ type: 'pick', cell }))
-const TURNS = [...BAN_TURNS, ...PICK_TURNS]
+// The pick order can change in planning, when two players swap pick order.
+let pickOrder = [...PICK_ORDER]
+let TURNS = [...BAN_TURNS, ...pickOrder.map((cell) => ({ type: 'pick', cell }))]
+function rebuildTurns() {
+  TURNS = [...BAN_TURNS, ...pickOrder.map((cell) => ({ type: 'pick', cell }))]
+  // A changed order starts again from the planning step for the test.
+  step = Math.max(0, Math.min(step, TURNS.length - 1))
+}
 const BAN_IDS = [24, 17, 91, 555, 58, 51, 13, 62, 14, 81]
 const PICK_IDS = { 0: 103, 1: 64, 2: 122, 3: 222, 4: 412, 5: 84, 6: 157, 7: 99, 8: 238, 9: 267 }
 const FIRST_PICK_STEP = BAN_TURNS.length
@@ -79,6 +85,38 @@ let positionSwaps = [
 ]
 // A champion trade, for the second swap button.
 let trades = [{ id: 31, cellId: 2, state: 'AVAILABLE' }]
+// Pick order swaps: request uses the other player's cellId, the other ops use the row id.
+let pickOrderSwaps = [
+  { id: 41, cellId: 1, state: 'AVAILABLE' },
+  { id: 42, cellId: 2, state: 'AVAILABLE' },
+  { id: 43, cellId: 3, state: 'AVAILABLE' },
+  { id: 44, cellId: 4, state: 'AVAILABLE' },
+]
+
+// The queue list. 9999 is disabled on purpose, so the app must filter it out.
+const QUEUES = [
+  { id: 400, description: 'Draft Pick', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 420, description: 'Ranked Solo/Duo', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2], queueAvailability: 'Available', isVisible: true },
+  { id: 430, description: 'Blind Pick', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 440, description: 'Ranked Flex', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 450, description: 'ARAM', gameMode: 'ARAM', mapId: 12, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 490, description: 'Quickplay', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 1700, description: 'Arena', gameMode: 'CLASSIC', mapId: 30, allowablePremadeSizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], queueAvailability: 'Available', isVisible: true },
+  { id: 2400, description: 'ARAM: Mayhem', gameMode: 'KIWI', mapId: 12, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 9999, description: 'Disabled mode', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'PlatformDisabled', isVisible: false },
+]
+
+// Lobby state for invites and mode switch.
+let inLobby = true
+let lobbyQueueId = null
+let sentInvites = []
+let receivedInvites = [
+  { invitationId: 'inv-1', fromSummonerId: 900002, fromSummonerName: 'Brawishka', gameConfig: { queueId: 450, gameMode: 'ARAM', mapId: 12 }, timestamp: String(Date.now()), state: 'Pending', canAcceptInvitation: true },
+  { invitationId: 'inv-2', fromSummonerId: 900003, fromSummonerName: 'NightOwl', gameConfig: { queueId: 440, gameMode: 'CLASSIC', mapId: 11 }, timestamp: String(Date.now() - 60000), state: 'Pending', canAcceptInvitation: true },
+]
+
+const defaultQueueId = () => (MODE === 'classic' ? 400 : MODE === 'mayhem' ? 2400 : 450)
+const currentQueue = () => QUEUES.find((q) => q.id === (lobbyQueueId ?? defaultQueueId())) ?? QUEUES[0]
 
 const SR_TEAM = [
   { cellId: 0, gameName: 'You', tagLine: 'EUW', assignedPosition: 'MIDDLE', spell1Id: 4, spell2Id: 14 },
@@ -201,6 +239,7 @@ function session() {
         { id: 23, cellId: 3, state: 'AVAILABLE' },
       ],
       positionSwaps: [],
+      pickOrderSwaps: [],
     }
   }
 
@@ -217,6 +256,7 @@ function session() {
     bans: { myTeamBans: mineBans, theirTeamBans: theirBans },
     positionSwaps,
     trades,
+    pickOrderSwaps,
     benchEnabled: false,
     benchChampions: [],
   }
@@ -315,35 +355,90 @@ let pages = [
 ]
 let currentPageId = 1
 
+/** Swap the pick order of cell 0 and the other player, then rebuild the turn list. */
+function applyPickOrderSwap(cellId) {
+  const a = pickOrder.indexOf(0)
+  const b = pickOrder.indexOf(cellId)
+  if (a < 0 || b < 0) return
+  ;[pickOrder[a], pickOrder[b]] = [pickOrder[b], pickOrder[a]]
+  rebuildTurns()
+  console.log(`mock pick order -> ${pickOrder.join(',')}`)
+}
+
+/**
+ * One swap state change. who: 'me' (the phone's player) or 'them' (the other side).
+ * request uses the other player's cellId for pick order swaps and the swap id for the rest.
+ */
+function doSwap(kind, id, op, who) {
+  const list = kind === 'position' ? positionSwaps : kind === 'champion' ? trades : pickOrderSwaps
+  const swap =
+    op === 'request' && kind === 'order'
+      ? list.find((s) => s.cellId === id)
+      : list.find((s) => s.id === id)
+  if (!swap) return { code: 404, message: `No ${kind} swap for ${op} id ${id}` }
+  const state = swap.state
+  if (op === 'request') {
+    if (!['AVAILABLE', 'BUSY'].includes(state)) return { code: 400, message: `That swap is ${state}, not AVAILABLE` }
+    swap.state = who === 'me' ? 'SENT' : 'RECEIVED'
+  } else if (op === 'accept' || op === 'decline') {
+    const want = who === 'me' ? 'RECEIVED' : 'SENT'
+    if (state !== want) return { code: 400, message: `That swap is ${state}; it is not ${op === 'accept' ? 'yours to accept' : 'yours to decline'}` }
+    swap.state = op === 'accept' ? 'ACCEPTED' : 'DECLINED'
+    if (op === 'accept' && kind === 'order') applyPickOrderSwap(swap.cellId)
+  } else {
+    const want = who === 'me' ? 'SENT' : 'RECEIVED'
+    if (state !== want) return { code: 400, message: `That swap is ${state}; it is not yours to cancel` }
+    swap.state = 'CANCELLED'
+  }
+  console.log(`mock swap ${kind} #${swap.id} ${op} by ${who} -> ${swap.state}`)
+  return null
+}
+
+function lobbyResponse() {
+  const member = (summonerId, summonerLevel, summonerIconId, isLeader, puuid) => ({
+    summonerId,
+    summonerLevel,
+    summonerIconId,
+    summonerName: '',
+    puuid,
+    isLeader,
+    ready: true,
+  })
+  const me = { ...member(900001, 214, 5964, false, 'puuid-me'), allowedStartActivity: true }
+  const queue = currentQueue()
+  return {
+    localMember: me,
+    gameConfig: {
+      queueId: queue.id,
+      gameMode: queue.gameMode,
+      maxLobbySize: Math.max(...queue.allowablePremadeSizes),
+    },
+    members: [member(900002, 461, 4027, true, 'puuid-a'), member(900003, 88, 29, false, 'puuid-b'), me],
+    invitations: sentInvites,
+  }
+}
+
+const phaseName = () => (accepted ? (LOBBY_ONLY ? 'Lobby' : 'ChampSelect') : LOBBY_ONLY ? 'Lobby' : 'Matchmaking')
+
 const routes = {
-  '/lol-gameflow/v1/gameflow-phase': () => (accepted ? 'ChampSelect' : 'Matchmaking'),
-  '/lol-gameflow/v1/session': () => ({
-    phase: accepted ? 'ChampSelect' : 'Matchmaking',
-    map: { id: MODE === 'classic' ? 11 : 12, gameMode: MODE === 'classic' ? 'CLASSIC' : MODE === 'mayhem' ? 'KIWI' : 'ARAM' },
-    gameData: { queue: { id: MODE === 'classic' ? 420 : MODE === 'mayhem' ? 2400 : 450 } },
-  }),
-  '/lol-summoner/v1/current-summoner': () => ({ gameName: 'TestSummoner', displayName: 'TestSummoner' }),
-  '/lol-lobby/v2/lobby': () => {
-    const member = (summonerId, summonerLevel, summonerIconId, isLeader, puuid) => ({
-      summonerId,
-      summonerLevel,
-      summonerIconId,
-      summonerName: '',
-      puuid,
-      isLeader,
-      ready: true,
-    })
-    const me = { ...member(900001, 214, 5964, false, 'puuid-me'), allowedStartActivity: true }
+  '/lol-gameflow/v1/gameflow-phase': () => phaseName(),
+  '/lol-gameflow/v1/session': () => {
+    const queue = currentQueue()
     return {
-      localMember: me,
-      gameConfig: {
-        queueId: MODE === 'classic' ? 420 : MODE === 'mayhem' ? 2400 : 450,
-        gameMode: MODE === 'classic' ? 'CLASSIC' : MODE === 'mayhem' ? 'KIWI' : 'ARAM',
-        maxLobbySize: 5,
-      },
-      members: [member(900002, 461, 4027, true, 'puuid-a'), member(900003, 88, 29, false, 'puuid-b'), me],
+      phase: phaseName(),
+      map: { id: queue.mapId ?? 11, gameMode: queue.gameMode },
+      gameData: { queue: { id: queue.id } },
     }
   },
+  '/lol-summoner/v1/current-summoner': () => ({ gameName: 'TestSummoner', displayName: 'TestSummoner' }),
+  '/lol-game-queues/v1/queues': () => QUEUES,
+  '/lol-chat/v1/friends': () => [
+    { summonerId: 900002, gameName: 'Brawishka', gameTag: 'BXT', availability: 'chat' },
+    { summonerId: 900003, gameName: 'NightOwl', gameTag: 'EUW', availability: 'away' },
+    { summonerId: 900004, gameName: 'OfflinePal', gameTag: 'EUW', availability: 'offline' },
+  ],
+  '/lol-lobby/v2/received-invitations': () => receivedInvites,
+  '/lol-lobby/v2/lobby': () => (inLobby ? lobbyResponse() : null),
   '/lol-lobby/v2/lobby/matchmaking/search-state': () => ({
     searchState: searching ? 'Searching' : 'Invalid',
     isCurrentlyInQueue: searching,
@@ -351,10 +446,14 @@ const routes = {
   '/lol-summoner/v1/summoners/900001': () => ({ gameName: 'TestSummoner', tagLine: 'EUW', summonerLevel: 214, profileIconId: 5964 }),
   '/lol-summoner/v1/summoners/900002': () => ({ gameName: 'Brawishka', tagLine: 'BXT', summonerLevel: 461, profileIconId: 4027 }),
   '/lol-summoner/v1/summoners/900003': () => ({ gameName: 'NightOwl', tagLine: 'EUW', summonerLevel: 88, profileIconId: 29 }),
-  '/lol-matchmaking/v1/ready-check': () => ({
-    state: accepted ? 'Invalid' : 'InProgress',
-    playerResponse: accepted ? 'Accepted' : 'None',
-  }),
+  '/lol-matchmaking/v1/ready-check': () =>
+    LOBBY_ONLY
+      ? null
+      : {
+          state: accepted ? 'Invalid' : 'InProgress',
+          playerResponse: accepted ? 'Accepted' : 'None',
+          timer: accepted ? 0 : 20000,
+        },
   '/lol-champ-select/v1/session': () => (LOBBY_ONLY ? null : session()),
   '/lol-champ-select/v1/session/timer': () => timer(),
   '/lol-champ-select/v1/pickable-champion-ids': () =>
@@ -447,6 +546,22 @@ const server = https.createServer(
         return send(204)
       }
 
+      // --- test control: the other side of a swap ---
+      if (method === 'POST' && path === '/mock/remote-swap') {
+        const body = await readBody()
+        if (!['position', 'champion', 'order'].includes(body.kind)) {
+          return fail(400, 'kind must be position, champion or order')
+        }
+        if (!['request', 'accept', 'decline', 'cancel'].includes(body.op)) {
+          return fail(400, 'op must be request, accept, decline or cancel')
+        }
+        if (!isNumber(body.id) || !Number.isInteger(body.id)) return fail(400, 'id must be a whole number')
+        const error = doSwap(body.kind, body.id, body.op, 'them')
+        if (error) return fail(error.code, error.message)
+        sendSessionEvent()
+        return send(204)
+      }
+
       // --- queue ---
       if (method === 'POST' && path === '/lol-matchmaking/v1/ready-check/accept') {
         accepted = true
@@ -459,6 +574,8 @@ const server = https.createServer(
       }
       if (method === 'POST' && path === '/lol-lobby/v2/lobby/matchmaking/search') {
         if (accepted) return fail(400, 'You cannot start a search inside a draft')
+        if (!inLobby) return fail(404, 'No lobby')
+        if (searching) return fail(400, 'The search is already on')
         searching = true
         log('search started')
         return send(204)
@@ -467,6 +584,68 @@ const server = https.createServer(
         if (!searching) return fail(404, 'There is no search to cancel')
         searching = false
         log('search cancelled')
+        return send(204)
+      }
+
+      // --- lobby: create, leave, invite friends ---
+      if (method === 'POST' && path === '/lol-lobby/v2/lobby') {
+        const body = await readBody()
+        const queueId = body.queueId
+        if (!isNumber(queueId) || !Number.isInteger(queueId)) return fail(400, 'queueId must be a whole number')
+        const queue = QUEUES.find((q) => q.id === queueId)
+        if (!queue) return fail(400, `Unknown queue ${queueId}`)
+        if (queue.queueAvailability !== 'Available') return fail(400, `Queue ${queueId} is not available`)
+        if (accepted) return fail(400, 'You cannot change the lobby in champion select')
+        if (searching) return fail(400, 'Stop the search first')
+        lobbyQueueId = queueId
+        inLobby = true
+        log(`new lobby queue ${queueId}`)
+        return send(200, lobbyResponse())
+      }
+      if (method === 'DELETE' && path === '/lol-lobby/v2/lobby') {
+        if (accepted) return fail(400, 'You cannot leave the lobby in champion select')
+        if (!inLobby) return fail(404, 'No lobby')
+        inLobby = false
+        searching = false
+        log('left the lobby')
+        return send(204)
+      }
+      if (method === 'POST' && path === '/lol-lobby/v2/lobby/invitations') {
+        const body = await readBody()
+        if (!Array.isArray(body) || body.length === 0) return fail(400, 'Send a list with one invitation')
+        for (const item of body) {
+          if (!item || typeof item !== 'object' || !Number.isInteger(item.toSummonerId) || item.toSummonerId <= 0) {
+            return fail(400, 'toSummonerId must be a positive whole number')
+          }
+        }
+        for (const item of body) {
+          sentInvites.push({
+            invitationId: `sent-${sentInvites.length + 1}`,
+            toSummonerId: item.toSummonerId,
+            toSummonerName: '',
+            state: 'Pending',
+          })
+        }
+        log(`invited ${body.map((item) => item.toSummonerId).join(',')}`)
+        return send(204)
+      }
+      const inviteMatch = path.match(/^\/lol-lobby\/v2\/received-invitations\/([A-Za-z0-9_-]+)\/(accept|decline)$/)
+      if (method === 'POST' && inviteMatch) {
+        const [, invitationId, op] = inviteMatch
+        const invite = receivedInvites.find((item) => item.invitationId === invitationId)
+        if (!invite) return fail(404, `No invitation ${invitationId}`)
+        if (op === 'accept') {
+          if (accepted) return fail(400, 'INVALID_ROLE_TRANSITION')
+          const queue = QUEUES.find((q) => q.id === invite.gameConfig.queueId)
+          if (!queue || queue.queueAvailability !== 'Available') return fail(400, 'INVALID_ROLE_TRANSITION')
+          lobbyQueueId = queue.id
+          inLobby = true
+          searching = false
+          log(`accepted invite ${invitationId} -> queue ${queue.id}`)
+        } else {
+          log(`declined invite ${invitationId}`)
+        }
+        receivedInvites = receivedInvites.filter((item) => item.invitationId !== invitationId)
         return send(204)
       }
 
@@ -583,17 +762,13 @@ const server = https.createServer(
       }
 
       // --- swaps: request | accept | decline | cancel ---
-      const swapMatch = path.match(/^\/lol-champ-select\/v1\/session\/(position-swaps|champion-swaps|trades)\/(\d+)\/(request|accept|decline|cancel)$/)
+      const swapMatch = path.match(/^\/lol-champ-select\/v1\/session\/(position-swaps|champion-swaps|trades|pick-order-swaps)\/(\d+)\/(request|accept|decline|cancel)$/)
       if (method === 'POST' && swapMatch) {
-        const [, kind, rawId, op] = swapMatch
-        const list = kind === 'position-swaps' ? positionSwaps : trades
-        const swap = list.find((s) => s.id === Number(rawId))
-        if (!swap) return fail(404, `No ${kind} with id ${rawId}`)
-        if (op === 'request' && swap.state !== 'AVAILABLE') {
-          return fail(400, `That swap is ${swap.state}, not AVAILABLE`)
-        }
-        swap.state = op === 'request' ? 'SENT' : 'ACCEPTED'
-        log(`${kind} #${rawId} ${op}`)
+        const [, rawKind, rawId, op] = swapMatch
+        const kind = rawKind === 'pick-order-swaps' ? 'order' : rawKind === 'position-swaps' ? 'position' : 'champion'
+        // These calls take no body (the app sends none). A body is not needed here.
+        const error = doSwap(kind, Number(rawId), op, 'me')
+        if (error) return fail(error.code, error.message)
         sendSessionEvent()
         return send(204)
       }
@@ -682,6 +857,7 @@ const server = https.createServer(
 
 const sockets = new Set()
 function sendSessionEvent(type = 'Update') {
+  if (LOBBY_ONLY) return // no draft in lobby-only mode
   const frame = JSON.stringify([8, 'OnJsonApiEvent', { uri: '/lol-champ-select/v1/session', eventType: type, data: session() }])
   for (const socket of sockets) socket.send(frame)
 }

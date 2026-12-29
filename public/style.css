@@ -260,3 +260,118 @@ select { flex: 1; }
 .perk.selected span { color: var(--text); }
 
 .hidden { display: none !important; }
+
+/* ---------- V1.2: swap card, lane tabs, sheets, animations ---------- */
+.row.wrap { flex-wrap: wrap; }
+
+#swapCard { border-color: var(--accent); }
+#swapIncoming:not(:empty), #swapOutgoing:not(:empty) { margin-top: 10px; }
+.swap.bigswap { flex-wrap: wrap; }
+.swap.bigswap .grow { flex: 1 1 100%; font-size: 15px; margin-bottom: 8px; }
+.swap .bigswapbtn { min-height: 56px; min-width: 108px; flex: 1; font-size: 16px; padding: 12px; }
+#swapOutgoing .swap { margin-top: 8px; }
+
+.lanetabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 8px; }
+.lanetab { position: relative; flex: none; padding: 8px 10px; min-height: 40px; font-size: 13px; border-radius: 99px; }
+.lanetab.on { border-color: var(--accent); color: var(--accent); }
+.lanedot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent2); margin-left: 5px; vertical-align: middle; }
+.lanechip {
+  position: absolute; top: 3px; right: 3px; font-style: normal; font-size: 9px; font-weight: 700;
+  line-height: 1; padding: 3px 4px; border-radius: 4px; background: rgba(11, 16, 23, 0.8); color: var(--accent2);
+}
+
+.lockchip {
+  margin-left: auto; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 4px 8px; border-radius: 99px; background: rgba(74, 222, 128, 0.16); color: #7ee2a0; border: 1px solid rgba(74, 222, 128, 0.45);
+}
+.turnbanner {
+  text-align: center; font-size: 12px; font-weight: 800; letter-spacing: 0.12em;
+  color: var(--accent2); background: rgba(10, 200, 185, 0.12); border: 1px solid rgba(10, 200, 185, 0.35);
+  border-radius: 8px; padding: 4px 8px; margin-bottom: 8px;
+}
+
+.banchips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.banchip {
+  position: relative; overflow: hidden; font-size: 11px; padding: 3px 7px; border-radius: 6px;
+  background: #101822; border: 1px solid var(--line); color: var(--muted); text-decoration: line-through;
+}
+.banchip::after {
+  content: ""; position: absolute; left: -10%; top: 50%; width: 120%; height: 1px;
+  background: var(--bad); transform: rotate(-12deg); opacity: 0.7;
+}
+
+.sheetBack {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 20;
+  display: flex; align-items: flex-end;
+}
+.sheet {
+  width: 100%; max-height: 78vh; overflow-y: auto; background: var(--card);
+  border-top: 2px solid var(--line); border-radius: 16px 16px 0 0;
+  padding: 14px 14px calc(16px + env(safe-area-inset-bottom));
+}
+.sheetBody { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sheetRow {
+  display: flex; align-items: center; gap: 8px; background: var(--card2);
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 14px;
+}
+.sheetRow .grow { flex: 1; }
+.sheetRow button { min-height: 44px; }
+
+button:active { transform: scale(0.96); }
+
+#readyCard.popin { animation: cardIn 300ms ease-out; }
+#readyCard.soon { border-color: var(--bad); }
+#acceptBtn.soon { animation: acceptPulse 1s ease-in-out infinite; }
+
+.mine.lockPick { animation: lockPick 420ms ease-out; }
+.lockchip.dropin { animation: chipDrop 300ms ease-out; }
+.turnbanner.slidein { animation: turnIn 380ms ease-out; }
+.banchip.banDone { animation: banDone 280ms ease-out; }
+#actionHint.pop { display: inline-block; animation: numPop 300ms ease-out; }
+.swap.slidein, .sheetRow.slidein { animation: slideIn 220ms ease-out; }
+.toast { animation: toastIn 180ms ease-out; transition: opacity 180ms ease-in; }
+.toast.out { opacity: 0; }
+
+@keyframes cardIn {
+  0% { transform: scale(0.96); box-shadow: 0 0 0 rgba(10, 200, 185, 0); }
+  55% { box-shadow: 0 0 18px rgba(10, 200, 185, 0.45); }
+  100% { transform: scale(1); box-shadow: 0 0 0 rgba(10, 200, 185, 0); }
+}
+@keyframes acceptPulse {
+  0%, 100% { box-shadow: 0 0 0 rgba(226, 89, 107, 0); }
+  50% { box-shadow: 0 0 14px rgba(226, 89, 107, 0.65); }
+}
+@keyframes lockPick {
+  0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.9); }
+  100% { box-shadow: 0 0 0 10px rgba(74, 222, 128, 0); }
+}
+@keyframes chipDrop {
+  0% { transform: translateY(-8px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+@keyframes turnIn {
+  0% { transform: translateY(-14px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+@keyframes banDone {
+  0% { background: #3a1c22; }
+  100% { background: #101822; }
+}
+@keyframes numPop {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+@keyframes slideIn {
+  0% { transform: translateX(10px); opacity: 0; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+@keyframes toastIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  button:active { transform: none; }
+}

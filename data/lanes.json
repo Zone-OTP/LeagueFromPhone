@@ -1,0 +1,1059 @@
+{
+  "1": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "2": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "3": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "4": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "5": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "6": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "7": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "8": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "9": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "10": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "11": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "12": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "13": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "14": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "15": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "16": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "17": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "18": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "19": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "20": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "21": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "22": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "23": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "24": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "25": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "26": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "27": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "28": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "29": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "30": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "31": {
+    "lanes": [
+      "JUNGLE",
+      "TOP"
+    ],
+    "main": "JUNGLE"
+  },
+  "32": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "33": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "34": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "35": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "36": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "37": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "38": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "39": {
+    "lanes": [
+      "TOP",
+      "MIDDLE"
+    ],
+    "main": "TOP"
+  },
+  "40": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "41": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "42": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "43": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "44": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "45": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "48": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "50": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "51": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "53": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "54": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "55": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "56": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "57": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "58": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "59": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "60": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "61": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "62": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "63": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "64": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "67": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "68": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "69": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "72": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "74": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "75": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "76": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "77": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "78": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "79": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "80": {
+    "lanes": [
+      "SUPPORT",
+      "TOP"
+    ],
+    "main": "SUPPORT"
+  },
+  "81": {
+    "lanes": [
+      "BOTTOM",
+      "MIDDLE"
+    ],
+    "main": "BOTTOM"
+  },
+  "82": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "83": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "84": {
+    "lanes": [
+      "MIDDLE",
+      "TOP"
+    ],
+    "main": "MIDDLE"
+  },
+  "85": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "86": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "89": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "90": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "91": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "92": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "96": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "98": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "99": {
+    "lanes": [
+      "SUPPORT",
+      "MIDDLE"
+    ],
+    "main": "SUPPORT"
+  },
+  "101": {
+    "lanes": [
+      "MIDDLE",
+      "SUPPORT"
+    ],
+    "main": "MIDDLE"
+  },
+  "102": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "103": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "104": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "105": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "106": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "107": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "110": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "111": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "112": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "113": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "114": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "115": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "117": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "119": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "120": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "121": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "122": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "126": {
+    "lanes": [
+      "TOP",
+      "JUNGLE"
+    ],
+    "main": "TOP"
+  },
+  "127": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "131": {
+    "lanes": [
+      "MIDDLE",
+      "JUNGLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "133": {
+    "lanes": [
+      "TOP",
+      "JUNGLE"
+    ],
+    "main": "TOP"
+  },
+  "134": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "136": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "141": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "142": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "143": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "145": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "147": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "150": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "154": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "157": {
+    "lanes": [
+      "MIDDLE",
+      "TOP",
+      "BOTTOM"
+    ],
+    "main": "MIDDLE"
+  },
+  "161": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "163": {
+    "lanes": [
+      "JUNGLE",
+      "MIDDLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "164": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "166": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "200": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "201": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "202": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "203": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "221": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "222": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "223": {
+    "lanes": [
+      "SUPPORT",
+      "TOP"
+    ],
+    "main": "SUPPORT"
+  },
+  "233": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "234": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "235": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "236": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "238": {
+    "lanes": [
+      "MIDDLE",
+      "JUNGLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "240": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "245": {
+    "lanes": [
+      "MIDDLE",
+      "JUNGLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "246": {
+    "lanes": [
+      "JUNGLE",
+      "MIDDLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "254": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "266": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "267": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "268": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "350": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "360": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "412": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "420": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "421": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "427": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "429": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "432": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "497": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "498": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "516": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "517": {
+    "lanes": [
+      "MIDDLE",
+      "JUNGLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "518": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "523": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "526": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "555": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "711": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "777": {
+    "lanes": [
+      "MIDDLE",
+      "TOP"
+    ],
+    "main": "MIDDLE"
+  },
+  "799": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "800": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "804": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "805": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "875": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "876": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  },
+  "887": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "888": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "893": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "895": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "897": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "901": {
+    "lanes": [
+      "BOTTOM"
+    ],
+    "main": "BOTTOM"
+  },
+  "902": {
+    "lanes": [
+      "SUPPORT"
+    ],
+    "main": "SUPPORT"
+  },
+  "904": {
+    "lanes": [
+      "TOP"
+    ],
+    "main": "TOP"
+  },
+  "910": {
+    "lanes": [
+      "MIDDLE"
+    ],
+    "main": "MIDDLE"
+  },
+  "950": {
+    "lanes": [
+      "JUNGLE"
+    ],
+    "main": "JUNGLE"
+  }
+}

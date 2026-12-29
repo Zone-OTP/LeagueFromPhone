@@ -39,11 +39,38 @@
           <button class="primary grow" id="findBtn">Find match</button>
           <button class="ghost grow hidden" id="cancelFindBtn">Cancel search</button>
         </div>
+        <div class="row pad wrap">
+          <button class="ghost grow" id="invitesBtn">Invites <span class="badge hidden" id="invitesBadge">0</span></button>
+          <button class="ghost grow" id="modeBtn">Mode</button>
+          <button class="ghost grow" id="inviteFriendsBtn">Invite friends</button>
+          <button class="ghost grow" id="leaveBtn">Leave</button>
+        </div>
         <p class="muted" id="queueState"></p>
+      </section>
+
+      <section class="card hidden" id="homeCard">
+        <div class="row space">
+          <strong>No party</strong>
+          <span class="muted" id="homePhase"></span>
+        </div>
+        <div class="row pad wrap">
+          <button class="ghost grow" id="homeInvitesBtn">Invites <span class="badge hidden" id="homeInvitesBadge">0</span></button>
+          <button class="primary grow" id="homeModeBtn">Play a mode</button>
+        </div>
+      </section>
+
+      <section class="card hidden" id="swapCard">
+        <div class="row space">
+          <strong id="swapTitle">Swap request</strong>
+          <span class="muted" id="swapCount"></span>
+        </div>
+        <div id="swapIncoming"></div>
+        <div id="swapOutgoing"></div>
       </section>
 
       <section class="hidden" id="draft">
         <div class="card">
+          <div class="turnbanner hidden" id="turnBanner">YOUR TURN</div>
           <div class="row space">
             <strong id="actionTitle">Draft</strong>
             <span class="muted" id="actionHint"></span>
@@ -54,12 +81,13 @@
             <span class="muted" id="pickMine"></span>
           </div>
           <div class="pickorder" id="pickOrder"></div>
-          <div class="mine">
+          <div class="mine" id="mineBox">
             <img id="mineIcon" alt="" />
             <div>
               <div class="mineName" id="mineName">No pick yet</div>
               <div class="muted" id="minePos"></div>
             </div>
+            <span class="lockchip hidden" id="lockChip">Locked</span>
           </div>
           <button class="primary big hidden" id="lockBtn">Lock in</button>
         </div>
@@ -81,10 +109,12 @@
         <div class="card" id="enemyCard">
           <strong>Enemy team</strong>
           <ul class="team" id="enemyList"></ul>
+          <div class="banchips" id="banChips"></div>
           <p class="muted" id="bansLine"></p>
         </div>
 
         <div class="card" id="gridCard">
+          <div class="lanetabs hidden" id="laneTabs"></div>
           <input type="search" id="search" placeholder="Search champion" autocomplete="off" />
           <div class="grid" id="grid"></div>
         </div>
@@ -115,6 +145,15 @@
       </section>
     </main>
 
+    <div class="sheetBack hidden" id="sheetBack">
+      <div class="sheet">
+        <div class="row space">
+          <strong id="sheetTitle"></strong>
+          <button class="ghost" id="sheetClose">Close</button>
+        </div>
+        <div class="sheetBody" id="sheetBody"></div>
+      </div>
+    </div>
     <div class="toast hidden" id="toast"></div>
     <script src="/app.js"></script>
   </body>

@@ -10,7 +10,9 @@ The app runs on your gaming PC. It talks to the League client through the client
 - See your team, their positions, and the picks and bans.
 - See every champion with a picture and a name, and search them.
 - Tap a champion to choose it, then lock it in. Ban with the same buttons. If you tap before your turn, the app sets it as a hover, so your team sees the champion you want. The lock button comes when your turn starts.
-- Accept or decline lane swap and champion swap requests. A request you send shows as "waiting" with a Cancel button. Each teammate has two buttons: Lane asks for a lane swap, Pick asks for a champion swap.
+- Accept or decline lane swap, champion swap and pick order swap requests. A new request shows in a big card above the draft, with a beep and a buzz. A request you send shows as "waiting" with a Cancel button. Each teammate has buttons: Lane asks for a lane swap, Pick asks for a champion swap, and Order (in the planning step) asks to swap pick order. In the planning step each teammate also shows their pick place ("1st pick", "2nd pick", ...).
+- Pick and ban faster with lane tabs above the champion list: All, Top, Jungle, Mid, Bot, Support. Each tab shows a count. In a lane tab the champions of that main lane come first. The tab of your own lane has a dot. Banned champions are hidden. ARAM has no lane tabs.
+- Work with invites and lobbies from the phone: an Invites button with a count shows friend invites (Join / No), Invite friends opens your friend list, and Mode opens the list of game modes from the client. A mode change leaves the old lobby first, asks you to confirm, stops a running search, and is refused during a draft. A party size that the mode does not allow is refused before the call.
 - Change your summoner spells. The list follows the mode: ARAM and ARAM: Mayhem get Mark and Clarity, and lose Teleport and Smite. Mayhem also loses Exhaust.
 - Switch your rune page, take one of the client's recommended pages for your champion and lane with one tap, or build a full rune page on the phone (trees, keystone, runes, stat shards). The rune card hides in ARAM: Mayhem, because that mode has no runes.
 - ARAM and ARAM: Mayhem: the game gives you 2 or 3 champion cards (a third card is rare).
@@ -84,6 +86,14 @@ npm run exe
 
 It writes `dist/LeaguePhoneRemote.exe`. The page files go inside the file.
 
+The lane tabs use a small table in `data/lanes.json`. It comes from the CommunityDragon champion statistics file (play rate per lane and champion). Make it again after a game patch, on a PC with internet:
+
+```bash
+node scripts/build-lanes.mjs
+```
+
+The main lane is the lane with the highest play rate in that file. Lanes that are played too little are not in the file, so a champion can have fewer lanes than in the game. Thanks to CommunityDragon for the data.
+
 If the app cannot find the client, set the lockfile path:
 
 ```bash
@@ -122,6 +132,13 @@ A draft has 20 turns: 10 bans, then 10 picks. `MOCK_STEP` picks the turn (0-9 ba
 MOCK_STEP=13 npm run mock        # your team is on its 2nd pick turn
 MOCK_SIDE=red npm run mock       # the enemy team picks first
 MOCK_PHASE=planning npm run mock # the planning step, before the bans
+MOCK_LOBBY_ONLY=1 npm run mock   # lobby only: invites, friends, mode list, no draft
+```
+
+The fake client also has the other side of a swap. For example, to accept your pick order swap as the teammate:
+
+```bash
+curl -k -X POST https://127.0.0.1:4099/mock/remote-swap -d '{"kind":"order","op":"accept","id":42}' -H 'Content-Type: application/json'
 ```
 
 Move the draft on while it runs (the turn timer starts again each time):

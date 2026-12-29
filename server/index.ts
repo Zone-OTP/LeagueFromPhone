@@ -469,6 +469,203 @@ app.post(
   handler(() => lcu.del('/lol-lobby/v2/lobby/matchmaking/search')),
 )
 
+type QueueRow = { id: number; name: string; gameMode: string; sizes: number[]; availability: string }
+
+// Used only when the client does not give the queue list.
+const FALLBACK_QUEUES: QueueRow[] = [
+  { id: 400, name: 'Draft Pick', gameMode: 'CLASSIC', sizes: [1, 2, 3, 4, 5], availability: 'Available' },
+  { id: 420, name: 'Ranked Solo/Duo', gameMode: 'CLASSIC', sizes: [1, 2], availability: 'Available' },
+  { id: 430, name: 'Blind Pick', gameMode: 'CLASSIC', sizes: [1, 2, 3, 4, 5], availability: 'Available' },
+  { id: 440, name: 'Ranked Flex', gameMode: 'CLASSIC', sizes: [1, 2, 3, 5], availability: 'Available' },
+  { id: 450, name: 'ARAM', gameMode: 'ARAM', sizes: [1, 2, 3, 4, 5], availability: 'Available' },
+  { id: 490, name: 'Quickplay', gameMode: 'CLASSIC', sizes: [1, 2, 3, 4, 5], availability: 'Available' },
+  { id: 1700, name: 'Arena', gameMode: 'CLASSIC', sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], availability: 'Available' },
+]
+
+/** The mode list from the client, or the small fallback list. */
+async function readQueues(): Promise<QueueRow[]> {
+  try {
+    const raw = await lcu.get<any[]>('/lol-game-queues/v1/queues')
+    const rows: QueueRow[] = (Array.isArray(raw) ? raw : [])
+      .filter((q) => q && Number.isInteger(Number(q.id)))
+      .map((q) => ({
+        id: Number(q.id),
+        name: String(q.description || q.name || `Queue ${q.id}`),
+        gameMode: String(q.gameMode || ''),
+        sizes: Array.isArray(q.allowablePremadeSizes) ? q.allowablePremadeSizes.map(Number) : [],
+        availability: String(q.queueAvailability || ''),
+      }))
+    if (rows.length) return rows
+  } catch {
+    // the client did not answer: use the fallback list
+  }
+  return FALLBACK_QUEUES
+}
+
+const SWITCH_REFUSED = 'You can only change mode in a lobby. Leave the draft first.'
+
+async function canSwitchPhase(): Promise<boolean> {
+  const phase = await lcu.get<string>('/lol-gameflow/v1/gameflow-phase').catch(() => '')
+  return phase === 'None' || phase === 'Lobby'
+}
+
+/** Stop the search, leave the old lobby, then make a lobby with this queue. */
+async function switchQueue(queueId: number) {
+  const queue = (await readQueues()).find((q) => q.id === queueId)
+  if (!queue) throw new LcuError('That game mode is not in the list.', 400)
+  if (queue.availability && queue.availability !== 'Available') {
+    throw new LcuError(`${queue.name} is not available now.`, 400)
+  }
+  if (!(await canSwitchPhase())) throw new LcuError(SWITCH_REFUSED, 409)
+
+  const lobby = await lcu.get<any>('/lol-lobby/v2/lobby').catch(() => null)
+  if (lobby) {
+    const size = Array.isArray(lobby.members) ? lobby.members.length : 0
+    if (queue.sizes.length && size > 0 && !queue.sizes.includes(size)) {
+      throw new LcuError(`${queue.name} does not allow a party of ${size}.`, 400)
+    }
+    // Stop a running search first, then wait until the client says it stopped.
+    const search = await lcu.get<any>('/lol-lobby/v2/lobby/matchmaking/search-state').catch(() => null)
+    const searching = Boolean(search?.isCurrentlyInQueue) || search?.searchState === 'Searching'
+    if (searching) {
+      await lcu.del('/lol-lobby/v2/lobby/matchmaking/search').catch(() => undefined)
+      for (let i = 0; i < 10; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        const now = await lcu.get<any>('/lol-lobby/v2/lobby/matchmaking/search-state').catch(() => null)
+        if (!(now?.isCurrentlyInQueue || now?.searchState === 'Searching')) break
+      }
+    }
+    try {
+      await lcu.del('/lol-lobby/v2/lobby')
+    } catch (error) {
+      if (!(error instanceof LcuError && error.status === 404)) throw error
+    }
+  }
+  // The phase can change between the screen and the tap. Check it once more.
+  if (!(await canSwitchPhase())) throw new LcuError(SWITCH_REFUSED, 409)
+  const created = await lcu.post<any>('/lol-lobby/v2/lobby', { queueId })
+  return { ok: true, queueId, lobby: created ?? null }
+}
+
+app.get(
+  '/api/queues',
+  handler(async () => ({ queues: (await readQueues()).filter((q) => q.availability === 'Available') })),
+)
+
+app.post(
+  '/api/lobby/queue',
+  handler(async (req) => {
+    const queueId = Number(req.body?.queueId)
+    if (!Number.isInteger(queueId) || queueId <= 0) throw new LcuError('queueId is required', 400)
+    return switchQueue(queueId)
+  }),
+)
+
+app.post(
+  '/api/lobby/create',
+  handler(async (req) => {
+    const queueId = Number(req.body?.queueId)
+    if (!Number.isInteger(queueId) || queueId <= 0) throw new LcuError('queueId is required', 400)
+    return switchQueue(queueId)
+  }),
+)
+
+app.post(
+  '/api/lobby/leave',
+  handler(async () => {
+    await lcu.del('/lol-lobby/v2/lobby')
+    return { ok: true }
+  }),
+)
+
+app.get(
+  '/api/invites',
+  handler(async () => {
+    const raw = await lcu.get<any[]>('/lol-lobby/v2/received-invitations').catch(() => [])
+    const queues = await readQueues().catch(() => [])
+    const invites = (Array.isArray(raw) ? raw : [])
+      .filter((inv) => inv && String(inv.invitationId ?? '').length > 0)
+      .map((inv) => {
+        const queueId = Number(inv?.gameConfig?.queueId ?? 0)
+        const queue = queues.find((q) => q.id === queueId)
+        return {
+          invitationId: String(inv.invitationId),
+          fromName: String(inv.fromSummonerName ?? '') || 'A friend',
+          queueId,
+          modeName: queue?.name || String(inv?.gameConfig?.gameMode ?? 'League'),
+          at: Number(inv.timestamp ?? 0) || 0,
+          canAccept: inv.canAcceptInvitation !== false,
+        }
+      })
+    return { invites }
+  }),
+)
+
+// invitationId is a string in the client data.
+for (const op of ['accept', 'decline'] as const) {
+  app.post(
+    `/api/invites/:id/${op}`,
+    handler(async (req) => {
+      const id = String(req.params.id ?? '')
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new LcuError('invitationId is required', 400)
+      await lcu.post(`/lol-lobby/v2/received-invitations/${encodeURIComponent(id)}/${op}`)
+      return { ok: true }
+    }),
+  )
+}
+
+app.get(
+  '/api/friends',
+  handler(async () => {
+    const raw = await lcu.get<any[]>('/lol-chat/v1/friends').catch(() => [])
+    const friends = (Array.isArray(raw) ? raw : [])
+      .map((f) => ({
+        summonerId: Number(f?.summonerId ?? 0),
+        name: [f?.gameName, f?.gameTag].filter(Boolean).join('#') || String(f?.name ?? 'Friend'),
+        availability: String(f?.availability ?? 'offline'),
+      }))
+      .filter((f) => f.summonerId > 0)
+    return { friends }
+  }),
+)
+
+app.post(
+  '/api/lobby/invite',
+  handler(async (req) => {
+    const summonerId = Number(req.body?.summonerId)
+    if (!Number.isInteger(summonerId) || summonerId <= 0) throw new LcuError('summonerId is required', 400)
+    await lcu.post('/lol-lobby/v2/lobby/invitations', [{ toSummonerId: summonerId }])
+    return { ok: true }
+  }),
+)
+
+/** Lane table for each champion, made by scripts/build-lanes.mjs. */
+let lanesCache: Record<string, { lanes: string[]; main: string }> | null = null
+
+function readLanes(): Record<string, { lanes: string[]; main: string }> {
+  if (lanesCache) return lanesCache
+  const candidates = [
+    process.env.LANES_FILE,
+    path.join(HERE, '..', 'data', 'lanes.json'),
+    path.join(HERE, 'data', 'lanes.json'),
+    path.join(process.cwd(), 'data', 'lanes.json'),
+  ].filter((file): file is string => typeof file === 'string' && file.length > 0)
+  for (const file of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, { lanes: string[]; main: string }>
+      if (parsed && typeof parsed === 'object') {
+        lanesCache = parsed
+        return parsed
+      }
+    } catch {
+      // try the next place
+    }
+  }
+  return {}
+}
+
+app.get('/api/lanes', handler(async () => readLanes()))
+
 /** ARAM: get a new random champion. */
 app.post(
   '/api/reroll',
@@ -516,6 +713,7 @@ const DEBUG = process.env.DEBUG === '1' || process.env.DEBUG === 'true'
 const SWAP_KINDS: Record<string, string[]> = {
   position: ['position-swaps', 'swaps'],
   champion: ['champion-swaps', 'trades'],
+  order: ['pick-order-swaps'],
 }
 
 /**
@@ -541,7 +739,9 @@ app.post(
     let lastError: unknown = null
     for (const kind of kinds) {
       try {
-        await lcu.post(`/lol-champ-select/v1/session/${kind}/${id}/${op}`, op === 'request' ? {} : undefined)
+        // Pick order swaps take no body. The others keep the body older clients need.
+        const body = req.params.kind === 'order' ? undefined : op === 'request' ? {} : undefined
+        await lcu.post(`/lol-champ-select/v1/session/${kind}/${id}/${op}`, body)
         return { ok: true }
       } catch (error) {
         lastError = error

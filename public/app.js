@@ -35,6 +35,27 @@ let autoSendFor = ''
 let search = ''
 let gridKey = ''
 
+// Lane table from /api/lanes: { "<championId>": { lanes: [...], main: "..." } }
+let lanes = null
+let lanesLoading = false
+let laneTab = localStorage.getItem('laneTab') || ''
+let laneSortKey = ''
+const LANE_TABS = [
+  ['', 'All'],
+  ['TOP', 'Top'],
+  ['JUNGLE', 'Jungle'],
+  ['MIDDLE', 'Mid'],
+  ['BOTTOM', 'Bot'],
+  ['SUPPORT', 'Support'],
+]
+const LANE_SHORT = { TOP: 'T', JUNGLE: 'J', MIDDLE: 'M', BOTTOM: 'B', SUPPORT: 'S' }
+
+// Invites, friends and game modes for the lobby cards.
+let invites = []
+let friends = []
+let queues = []
+let sheetKind = ''
+
 /* ---------- server calls ---------- */
 
 async function call(path, body, quiet = false) {
@@ -55,13 +76,32 @@ async function call(path, body, quiet = false) {
 }
 
 let toastTimer = null
+let toastOutTimer = null
 function toast(message, isError = false) {
   const el = $('toast')
   el.textContent = message
   el.classList.toggle('err', isError)
-  el.classList.remove('hidden')
+  el.classList.remove('hidden', 'out')
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => el.classList.add('hidden'), isError ? 5000 : 1400)
+  clearTimeout(toastOutTimer)
+  toastTimer = setTimeout(() => {
+    el.classList.add('out')
+    toastOutTimer = setTimeout(() => {
+      el.classList.add('hidden')
+      el.classList.remove('out')
+    }, 200)
+  }, isError ? 5000 : 1400)
+}
+
+/** Play one CSS animation for one event. The key stops a replay on every render. */
+function playOnce(el, cls, key, ms) {
+  if (!el || !key) return
+  if (el.dataset.animKey === key) return
+  el.dataset.animKey = key
+  el.classList.remove(cls)
+  void el.offsetWidth
+  el.classList.add(cls)
+  setTimeout(() => el.classList.remove(cls), ms)
 }
 
 /* ---------- websocket ---------- */
@@ -116,7 +156,30 @@ function render() {
 
   renderReady()
   renderLobby()
+  renderHome()
   renderDraft()
+  renderBadges()
+}
+
+function renderBadges() {
+  const count = invites.length
+  for (const id of ['invitesBadge', 'homeInvitesBadge']) {
+    const badge = $(id)
+    if (!badge) continue
+    badge.textContent = String(count)
+    badge.classList.toggle('hidden', count === 0)
+  }
+}
+
+/** No lobby, not in a draft: a way back to a mode or an invite. */
+function renderHome() {
+  const card = $('homeCard')
+  const show = Boolean(data.connected) && !data.lobby && !data.champSelect
+  card.classList.toggle('hidden', !show)
+  if (!show) return
+  const phase = data.phase || ''
+  $('homePhase').textContent = phase === 'None' || phase === 'Lobby' ? '' : phase
+  $('homeModeBtn').disabled = !(phase === 'None' || phase === 'Lobby')
 }
 
 function renderLobby() {
@@ -163,12 +226,46 @@ function renderLobby() {
   }
 }
 
+let readyWasOn = false
+let readySeenAt = 0
+let readyTimerMs = 0
+let readyKeySeen = ''
+
+function readyLeft() {
+  if (!readyTimerMs) return 0
+  return Math.max(0, readyTimerMs - (Date.now() - readySeenAt))
+}
+
+/** The Accept button and the card pulse when the countdown is under 5 seconds. */
+function paintReadySoon() {
+  const ready = data && data.readyCheck
+  const active = Boolean(ready && ready.state === 'InProgress')
+  const soon = Boolean(active && ready.playerResponse !== 'Accepted' && readyTimerMs > 0 && readyLeft() <= 5000)
+  $('readyCard').classList.toggle('soon', soon)
+  $('acceptBtn').classList.toggle('soon', soon)
+}
+
 function renderReady() {
   const ready = data.readyCheck
   const active = Boolean(ready && ready.state === 'InProgress')
   $('readyCard').classList.toggle('hidden', !active)
-  if (!active) return
+  if (!active) {
+    readyWasOn = false
+    $('readyCard').classList.remove('soon')
+    $('acceptBtn').classList.remove('soon')
+    return
+  }
   const accepted = ready.playerResponse === 'Accepted'
+  if (!readyWasOn) {
+    readyWasOn = true
+    readySeenAt = Date.now()
+    readyTimerMs = Math.max(0, Number(ready.timer) || 0)
+    readyKeySeen = ''
+  }
+  if (!readyKeySeen) {
+    readyKeySeen = 'on'
+    playOnce($('readyCard'), 'popin', `ready:${ready.state}`, 350)
+  }
   $('acceptBtn').disabled = accepted
   $('acceptBtn').textContent = accepted ? 'Accepted' : 'Accept'
   $('soundBtn').textContent = soundOn ? 'Sound: on' : 'Sound: off'
@@ -178,6 +275,7 @@ function renderReady() {
   // Beep again every 1.5 s until you answer.
   if (accepted || !soundOn) stopPop()
   else startPop()
+  paintReadySoon()
 }
 
 /* ---------- queue pop sound ---------- */
@@ -242,6 +340,16 @@ function renderDraft() {
     selectedIds.ban = 0
     planningPick = 0
     lastStateKey = ''
+    laneSortKey = ''
+    turnPopKey = ''
+    turnBeepKey = ''
+    swapPrimed = false
+    swapSeen = new Set()
+    swapRowSeen = new Set()
+    swapBusy = ''
+    banPrimed = false
+    banAnimSeen = new Set()
+    for (const id of ['mineBox', 'lockChip', 'turnBanner', 'actionHint']) delete $(id).dataset.animKey
     return
   }
 
@@ -284,6 +392,9 @@ function renderDraft() {
     timerBase = sentLeft
     timerAt = Date.now()
     timerTotal = Math.max(1, Number(draft.totalMs) || sentLeft || 30000)
+    // A new turn: a small pop on the timer number, once.
+    turnPopKey = turnKey
+    playOnce($('actionHint'), 'pop', turnKey, 350)
   } else if (sentLeft < timeLeftMs()) {
     timerBase = sentLeft
     timerAt = Date.now()
@@ -312,6 +423,19 @@ function renderDraft() {
   } else {
     $('actionTitle').textContent = 'Waiting'
     $('actionHint').textContent = 'not your turn'
+  }
+
+  // YOUR TURN banner: slides in once when your turn starts, with a short beep.
+  const turnBanner = $('turnBanner')
+  const myTurnNow = Boolean(action && !action.completed && !action.planning)
+  turnBanner.classList.toggle('hidden', !myTurnNow)
+  if (myTurnNow) {
+    const turnKeyNow = `turn:${action.id}`
+    playOnce(turnBanner, 'slidein', turnKeyNow, 400)
+    if (turnBeepKey !== turnKeyNow) {
+      turnBeepKey = turnKeyNow
+      beep()
+    }
   }
 
   // The champion the client already shows is lockable too, even if the phone did not tap.
@@ -349,6 +473,14 @@ function renderDraft() {
     lock.disabled = !chosen
   }
 
+  // Pick locked: a green ring on your champion card and a short Locked chip.
+  const pickLocked = Boolean(action && action.type === 'pick' && action.completed)
+  $('lockChip').classList.toggle('hidden', !pickLocked)
+  if (pickLocked) {
+    playOnce($('lockChip'), 'dropin', `chip:${action.id}`, 350)
+    playOnce($('mineBox'), 'lockPick', `pick:${action.id}`, 450)
+  }
+
   // When your turn starts, send the champion you chose earlier so the client shows it.
   if (canLock && chosen && !action.championId) {
     const key = `${action.id}:${chosen}`
@@ -365,7 +497,9 @@ function renderDraft() {
   renderBench(draft)
   renderTeam(draft)
   renderEnemy(draft)
-  renderSwaps(draft)
+  renderSwapCard(draft)
+  loadLanes()
+  renderLaneTabs(draft)
   if (!draft.benchEnabled) renderGrid(draft)
   renderSpells(draft)
   renderRunes(draft)
@@ -411,6 +545,8 @@ let timerAt = 0
 let timerTotal = 30000
 // The turn we are counting. A new turn starts the timer again at its own value.
 let timerKeySeen = ''
+let turnPopKey = ''
+let turnBeepKey = ''
 
 function timeLeftMs() {
   if (!timerBase) return 0
@@ -430,7 +566,10 @@ function paintTimer() {
 }
 
 // Five small steps each second keep the bar and the number smooth.
-setInterval(paintTimer, 200)
+setInterval(() => {
+  paintTimer()
+  paintReadySoon()
+}, 200)
 
 let lastCardKey = ''
 function reportDraftCard(draft) {
@@ -559,7 +698,7 @@ function renderTeam(draft) {
     name.textContent = player.isLocal ? `${player.summonerName} (you)` : player.summonerName
     const pos = document.createElement('span')
     pos.className = 'ppos'
-    pos.textContent = positionLabel(player.assignedPosition)
+    pos.textContent = positionLabel(player.assignedPosition) + (player.pickIndex ? ` · ${ordinal(player.pickIndex)} pick` : '')
     li.append(icon, name, pos)
     if (!player.isLocal) {
       li.append(swapButtons(draft, player, me))
@@ -567,6 +706,9 @@ function renderTeam(draft) {
     list.append(li)
   }
 }
+
+let banPrimed = false
+let banAnimSeen = new Set()
 
 function renderEnemy(draft) {
   const list = $('enemyList')
@@ -592,14 +734,27 @@ function renderEnemy(draft) {
     list.append(li)
   })
 
-  const banned = [...(draft.bans?.mine || []), ...(draft.bans?.theirs || [])]
-    .filter((id) => id > 0)
-    .map(nameOf)
-    .filter(Boolean)
-  $('bansLine').textContent = banned.length ? `Banned: ${banned.join(', ')}` : 'No bans yet'
+  const bannedIds = [...(draft.bans?.mine || []), ...(draft.bans?.theirs || [])].filter((id) => id > 0)
+  const chips = $('banChips')
+  chips.innerHTML = ''
+  for (const id of bannedIds) {
+    const name = nameOf(id)
+    if (!name) continue
+    const chip = document.createElement('span')
+    chip.className = 'banchip'
+    chip.textContent = name
+    if (!banAnimSeen.has(id)) {
+      banAnimSeen.add(id)
+      // A new ban: gray and a slash, once.
+      if (banPrimed) chip.classList.add('banDone')
+    }
+    chips.append(chip)
+  }
+  banPrimed = true
+  $('bansLine').textContent = bannedIds.length ? '' : 'No bans yet'
 }
 
-/* Two buttons on every teammate: one for a lane swap, one for a champion swap. */
+/* Buttons on every teammate: Lane swap, champion swap, and Order in planning. */
 function swapButtons(draft, player, me) {
   const wrap = document.createElement('span')
   wrap.className = 'swapbtns'
@@ -612,6 +767,15 @@ function swapButtons(draft, player, me) {
   pick.textContent = 'Pick'
   pick.addEventListener('click', () => requestSwap(draft, player, 'champion'))
   wrap.append(lane, pick)
+  if (draft.canSwapOrder) {
+    // Pick order swap: the client takes the other player's cellId for request.
+    const order = document.createElement('button')
+    order.className = 'swapbtn'
+    order.textContent = 'Order'
+    order.title = 'Swap pick order with this player'
+    order.addEventListener('click', () => call(`/api/swap/order/${player.cellId}/request`))
+    wrap.append(order)
+  }
   return wrap
 }
 
@@ -640,52 +804,176 @@ function requestSwap(draft, player, kind) {
 }
 
 function swapNoun(kind) {
-  return kind === 'champion' ? 'champion swap' : 'lane swap'
+  return kind === 'champion' ? 'champion swap' : kind === 'order' ? 'pick order swap' : 'lane swap'
 }
 
-function renderSwaps(draft) {
-  const box = $('swapList')
-  box.innerHTML = ''
-  // Only real requests: one from a teammate, or one you sent.
-  const swaps = (draft.swaps || []).filter(
-    (s) => s.direction === 'in' || (s.direction === 'out' && s.fromName),
-  )
-  if (!swaps.length) return
-  const wrap = document.createElement('div')
-  wrap.className = 'swaps'
-  for (const swap of swaps) {
+// Swap card state: which incoming swaps were already seen (for the beep),
+// which rows already slid in, and which button waits for the server.
+let swapSeen = new Set()
+let swapRowSeen = new Set()
+let swapPrimed = false
+let swapBusy = ''
+
+function swapKey(swap) {
+  return `${swap.kind}:${swap.id}`
+}
+
+/** Big swap card above the draft: one incoming request at a time, plus sent swaps. */
+function renderSwapCard(draft) {
+  const card = $('swapCard')
+  const swaps = draft.swaps || []
+  const incoming = swaps.filter((s) => s.direction === 'in')
+  const outgoing = swaps.filter((s) => s.direction === 'out' && s.fromName)
+
+  // A short beep and buzz for each new request from a teammate, not on every render.
+  const keys = incoming.map(swapKey)
+  const fresh = keys.filter((k) => !swapSeen.has(k))
+  if (swapPrimed && fresh.length) {
+    beep()
+    navigator.vibrate?.(150)
+  }
+  swapSeen = new Set(keys)
+  swapPrimed = true
+
+  card.classList.toggle('hidden', !incoming.length && !outgoing.length)
+  if (!incoming.length && !outgoing.length) return
+  $('swapTitle').textContent = incoming.length
+    ? incoming.length > 1
+      ? `${incoming.length} swaps waiting`
+      : 'Swap request'
+    : 'Swap waiting'
+  $('swapCount').textContent = incoming.length > 1 ? '1 of ' + incoming.length : ''
+
+  const boxIn = $('swapIncoming')
+  boxIn.innerHTML = ''
+  if (incoming.length) {
+    const swap = incoming[0]
+    const key = swapKey(swap)
     const row = document.createElement('div')
-    row.className = 'swap'
+    row.className = 'swap bigswap'
+    if (!swapRowSeen.has(key)) {
+      swapRowSeen.add(key)
+      row.classList.add('slidein')
+    }
     const label = document.createElement('span')
     label.className = 'grow'
-    const noun = swapNoun(swap.kind)
-    if (swap.direction === 'in') {
-      label.textContent = `${swap.fromName} asked you for a ${noun}`
-      const accept = document.createElement('button')
-      accept.textContent = 'Accept'
-      accept.className = 'primary'
-      accept.addEventListener('click', () => call(`/api/swap/${swap.kind}/${swap.id}/accept`))
-      const decline = document.createElement('button')
-      decline.textContent = 'No'
-      decline.className = 'ghost'
-      decline.addEventListener('click', () => call(`/api/swap/${swap.kind}/${swap.id}/decline`))
-      row.append(label, accept, decline)
-    } else {
-      label.textContent = `You asked ${swap.fromName} for a ${noun}. Waiting…`
-      const cancel = document.createElement('button')
-      cancel.textContent = 'Cancel'
-      cancel.className = 'ghost'
-      cancel.addEventListener('click', () => call(`/api/swap/${swap.kind}/${swap.id}/cancel`))
-      row.append(label, cancel)
-    }
-    wrap.append(row)
+    label.textContent = `${swap.fromName || 'A teammate'} asked you for a ${swapNoun(swap.kind)}`
+    const accept = document.createElement('button')
+    accept.textContent = 'Accept'
+    accept.className = 'primary bigswapbtn'
+    accept.disabled = swapBusy === key
+    accept.addEventListener('click', () => answerSwap(swap, 'accept'))
+    const decline = document.createElement('button')
+    decline.textContent = 'Decline'
+    decline.className = 'ghost bigswapbtn'
+    decline.disabled = swapBusy === key
+    decline.addEventListener('click', () => answerSwap(swap, 'decline'))
+    row.append(label, accept, decline)
+    boxIn.append(row)
   }
-  box.append(wrap)
+
+  const boxOut = $('swapOutgoing')
+  boxOut.innerHTML = ''
+  for (const swap of outgoing) {
+    const key = swapKey(swap)
+    const row = document.createElement('div')
+    row.className = 'swap'
+    if (!swapRowSeen.has(key)) {
+      swapRowSeen.add(key)
+      row.classList.add('slidein')
+    }
+    const label = document.createElement('span')
+    label.className = 'grow'
+    label.textContent = `Swap sent to ${swap.fromName}… waiting`
+    const cancel = document.createElement('button')
+    cancel.textContent = 'Cancel'
+    cancel.className = 'ghost'
+    cancel.disabled = swapBusy === key
+    cancel.addEventListener('click', () => answerSwap(swap, 'cancel'))
+    row.append(label, cancel)
+    boxOut.append(row)
+  }
+}
+
+/** Send accept, decline or cancel. The buttons stay off until the server answers. */
+function answerSwap(swap, op) {
+  const key = swapKey(swap)
+  if (swapBusy === key) return
+  swapBusy = key
+  if (data && data.champSelect) renderSwapCard(data.champSelect)
+  call(`/api/swap/${swap.kind}/${swap.id}/${op}`, {}, true).then(() => {
+    if (swapBusy === key) swapBusy = ''
+    if (data && data.champSelect) renderSwapCard(data.champSelect)
+  })
+}
+
+/* ---------- lane tabs ---------- */
+
+function loadLanes() {
+  if (lanes || lanesLoading) return
+  lanesLoading = true
+  fetch('/api/lanes')
+    .then((res) => res.json().catch(() => ({})))
+    .then((json) => {
+      lanes = json && typeof json === 'object' ? json : {}
+    })
+    .catch(() => {
+      lanes = {}
+    })
+    .finally(() => {
+      lanesLoading = false
+      laneSortKey = ''
+      render()
+    })
+}
+
+/** Your own lane from your assigned position, in tab names. */
+function myLaneKey(draft) {
+  const me = draft.myTeam.find((p) => p.isLocal)
+  const pos = String(me?.assignedPosition || '').toUpperCase()
+  return pos === 'UTILITY' ? 'SUPPORT' : pos
+}
+
+function renderLaneTabs(draft) {
+  const box = $('laneTabs')
+  const aram = Boolean(data.mode && (data.mode.isAram || data.mode.isMayhem))
+  const show = !aram && Boolean(lanes) && Object.keys(lanes).length > 0
+  box.classList.toggle('hidden', !show)
+  if (!show) return
+  if (laneTab && !LANE_TABS.some(([key]) => key === laneTab)) laneTab = ''
+  const banned = new Set(
+    [...(draft.bans?.mine || []), ...(draft.bans?.theirs || [])].filter((id) => id > 0),
+  )
+  const myLane = myLaneKey(draft)
+  box.innerHTML = ''
+  for (const [key, label] of LANE_TABS) {
+    const count = data.champions.filter((c) => {
+      if (banned.has(c.id)) return false
+      if (!key) return true
+      return Boolean(lanes[String(c.id)]?.lanes?.includes(key))
+    }).length
+    const tab = document.createElement('button')
+    tab.className = `lanetab${key === laneTab ? ' on' : ''}`
+    tab.textContent = `${label} ${count}`
+    if (key && key === myLane) {
+      const dot = document.createElement('span')
+      dot.className = 'lanedot'
+      dot.title = 'Your lane'
+      tab.append(dot)
+    }
+    tab.addEventListener('click', () => {
+      laneTab = key
+      localStorage.setItem('laneTab', key)
+      render()
+    })
+    box.append(tab)
+  }
 }
 
 /* ---------- champion grid ---------- */
 
 function renderGrid(draft) {
+  loadLanes()
   const key = data.champions.map((c) => c.id).join(',')
   const grid = $('grid')
   if (key !== gridKey) {
@@ -702,7 +990,9 @@ function renderGrid(draft) {
       img.loading = 'lazy'
       const label = document.createElement('span')
       label.textContent = champ.name
-      button.append(img, label)
+      const chip = document.createElement('i')
+      chip.className = 'lanechip hidden'
+      button.append(img, label, chip)
       button.addEventListener('click', () => {
         // Read the draft now: the buttons are built once and the turn changes under them.
         const current = data && data.champSelect
@@ -731,17 +1021,36 @@ function renderGrid(draft) {
   if (banned.has(selectedIds.pick)) selectedIds.pick = 0
   if (banned.has(selectedIds.ban)) selectedIds.ban = 0
   if (banned.has(planningPick)) planningPick = 0
+  const aram = Boolean(data.mode && (data.mode.isAram || data.mode.isMayhem))
+  const tab = aram ? '' : laneTab
   for (const button of grid.children) {
     const id = Number(button.dataset.id)
-    const visible = !search || button.dataset.name.includes(search)
+    const info = lanes && lanes[String(id)]
+    const inLane = !tab || Boolean(info && Array.isArray(info.lanes) && info.lanes.includes(tab))
     const isBanned = banned.has(id)
-    // A banned champion, or a champion you cannot pick, is dimmed. It stays tappable,
-    // so a tap always reaches the PC and the log shows it.
+    // A banned champion is never offered as a pick: it is hidden in every tab.
+    const visible = !isBanned && inLane && (!search || button.dataset.name.includes(search))
+    // A champion you cannot pick is dimmed. It stays tappable, so the log shows the tap.
     const blocked = isBanned || Boolean(pickable && !pickable.has(id))
     button.classList.toggle('hidden', !visible)
     button.classList.toggle('selected', id === currentSelection())
     button.classList.toggle('done', blocked)
     button.dataset.blocked = blocked ? '1' : ''
+    const chip = button.querySelector('.lanechip')
+    if (chip) {
+      const main = info && info.main ? info.main : ''
+      chip.textContent = LANE_SHORT[main] || ''
+      chip.classList.toggle('hidden', !main)
+    }
+  }
+  // In a lane tab, champions whose main lane is this lane come first, then by name.
+  const sortKey = `${tab}|${lanes ? 1 : 0}`
+  if (sortKey !== laneSortKey) {
+    laneSortKey = sortKey
+    const buttons = [...grid.children]
+    const mainRank = (b) => (tab && lanes && lanes[b.dataset.id] && lanes[b.dataset.id].main === tab ? 0 : 1)
+    buttons.sort((a, b) => mainRank(a) - mainRank(b) || a.dataset.name.localeCompare(b.dataset.name))
+    for (const b of buttons) grid.append(b)
   }
 }
 
@@ -1204,6 +1513,236 @@ function renderRuneBuilder() {
   box.append(apply)
 }
 
+/* ---------- invites, friends and game modes ---------- */
+
+async function loadInvites() {
+  if (!data || !data.connected || data.champSelect) return
+  const phase = data.phase || ''
+  if (phase !== 'None' && phase !== 'Lobby' && phase !== 'Matchmaking') return
+  try {
+    const res = await fetch('/api/invites')
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && Array.isArray(json.invites)) {
+      invites = json.invites
+      renderBadges()
+      if (sheetKind === 'invites') fillInvites()
+    }
+  } catch {
+    /* the next tick tries again */
+  }
+}
+setInterval(loadInvites, 4000)
+
+async function fetchQueues() {
+  try {
+    const res = await fetch('/api/queues')
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && Array.isArray(json.queues)) queues = json.queues
+  } catch {
+    /* keep the old list */
+  }
+}
+
+async function fetchFriends() {
+  try {
+    const res = await fetch('/api/friends')
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && Array.isArray(json.friends)) friends = json.friends
+  } catch {
+    /* keep the old list */
+  }
+}
+
+function openSheet(title, kind) {
+  sheetKind = kind
+  $('sheetTitle').textContent = title
+  $('sheetBody').innerHTML = ''
+  $('sheetBack').classList.remove('hidden')
+}
+
+function closeSheet() {
+  sheetKind = ''
+  $('sheetBack').classList.add('hidden')
+  $('sheetBody').innerHTML = ''
+}
+
+function sheetNote(text) {
+  const p = document.createElement('p')
+  p.className = 'muted'
+  p.textContent = text
+  return p
+}
+
+function fillInvites() {
+  if (sheetKind !== 'invites') return
+  const body = $('sheetBody')
+  body.innerHTML = ''
+  if (!invites.length) body.append(sheetNote('No invites now.'))
+  for (const invite of invites) {
+    const row = document.createElement('div')
+    row.className = 'sheetRow slidein'
+    const label = document.createElement('span')
+    label.className = 'grow'
+    label.textContent = `${invite.fromName} · ${invite.modeName}`
+    const join = document.createElement('button')
+    join.className = 'primary'
+    join.textContent = 'Join'
+    join.disabled = invite.canAccept === false
+    join.addEventListener('click', async () => {
+      join.disabled = true
+      // Do not leave the old lobby first: send the accept and show the client error.
+      const res = await call(`/api/invites/${encodeURIComponent(invite.invitationId)}/accept`, {}, true)
+      if (res) closeSheet()
+      else join.disabled = false
+      loadInvites()
+      render()
+    })
+    const no = document.createElement('button')
+    no.className = 'ghost'
+    no.textContent = 'No'
+    no.addEventListener('click', async () => {
+      no.disabled = true
+      await call(`/api/invites/${encodeURIComponent(invite.invitationId)}/decline`, {}, true)
+      loadInvites()
+      render()
+    })
+    row.append(label, join, no)
+    body.append(row)
+  }
+  if (data && data.lobby) {
+    const leave = document.createElement('button')
+    leave.className = 'ghost wide'
+    leave.textContent = 'Leave lobby'
+    leave.addEventListener('click', async () => {
+      const res = await call('/api/lobby/leave', {}, true)
+      if (res) closeSheet()
+      loadInvites()
+      render()
+    })
+    body.append(leave)
+  }
+}
+
+function openInvites() {
+  loadInvites().then(() => {
+    openSheet('Invites', 'invites')
+    fillInvites()
+  })
+}
+
+function fillModes() {
+  if (sheetKind !== 'modes') return
+  const body = $('sheetBody')
+  body.innerHTML = ''
+  if (!queues.length) {
+    body.append(sheetNote('No game modes found. Is the League client open?'))
+    return
+  }
+  const lobby = data && data.lobby
+  const size = lobby ? lobby.size : 0
+  for (const queue of queues) {
+    const sizes = Array.isArray(queue.sizes) ? queue.sizes : []
+    const current = Boolean(lobby && lobby.queueId === queue.id)
+    const tooBig = Boolean(lobby && sizes.length && size > 0 && !sizes.includes(size))
+    const row = document.createElement('div')
+    row.className = 'sheetRow slidein'
+    const label = document.createElement('span')
+    label.className = 'grow'
+    label.textContent = `${queue.name}${current ? ' · Now' : ''}${tooBig ? ` · not for a party of ${size}` : ''}`
+    const sizeNote = document.createElement('span')
+    sizeNote.className = 'muted'
+    sizeNote.textContent = sizes.length ? sizes.join(', ') : ''
+    const use = document.createElement('button')
+    use.className = current ? 'ghost' : 'primary'
+    use.textContent = tooBig ? 'Leave' : current ? 'Now' : 'Play'
+    use.disabled = tooBig || current
+    use.addEventListener('click', () => chooseMode(queue))
+    row.append(label, sizeNote, use)
+    body.append(row)
+  }
+}
+
+function openModes() {
+  fetchQueues().then(() => {
+    openSheet('Game mode', 'modes')
+    fillModes()
+  })
+}
+
+function chooseMode(queue) {
+  const lobby = data && data.lobby
+  if (lobby || (data && data.phase === 'Lobby')) {
+    // A mode change leaves the current lobby. Ask first.
+    openSheet('Change mode', 'confirm')
+    const body = $('sheetBody')
+    body.append(sheetNote(`Leave this lobby and start a new one in ${queue.name}?`))
+    const row = document.createElement('div')
+    row.className = 'row pad'
+    const yes = document.createElement('button')
+    yes.className = 'primary grow'
+    yes.textContent = 'Yes'
+    yes.addEventListener('click', () => switchMode(queue))
+    const no = document.createElement('button')
+    no.className = 'ghost grow'
+    no.textContent = 'No'
+    no.addEventListener('click', () => openModes())
+    row.append(yes, no)
+    body.append(row)
+  } else {
+    switchMode(queue)
+  }
+}
+
+async function switchMode(queue) {
+  const res = await call('/api/lobby/queue', { queueId: queue.id }, true)
+  if (res) closeSheet()
+  render()
+}
+
+function fillFriends() {
+  if (sheetKind !== 'friends') return
+  const body = $('sheetBody')
+  body.innerHTML = ''
+  if (!friends.length) {
+    body.append(sheetNote('No friends found.'))
+    return
+  }
+  const sorted = [...friends].sort(
+    (a, b) =>
+      (a.availability === 'offline' ? 1 : 0) - (b.availability === 'offline' ? 1 : 0) || a.name.localeCompare(b.name),
+  )
+  for (const friend of sorted) {
+    const row = document.createElement('div')
+    row.className = 'sheetRow slidein'
+    const label = document.createElement('span')
+    label.className = 'grow'
+    label.textContent = `${friend.name}${friend.availability === 'offline' ? ' · offline' : ''}`
+    const invite = document.createElement('button')
+    invite.className = 'primary'
+    invite.textContent = 'Invite'
+    invite.disabled = friend.availability === 'offline'
+    invite.addEventListener('click', async () => {
+      invite.disabled = true
+      const res = await call('/api/lobby/invite', { summonerId: friend.summonerId }, true)
+      if (res) {
+        invite.textContent = 'Invited'
+        toast(`Invite sent to ${friend.name}`)
+      } else {
+        invite.disabled = false
+      }
+    })
+    row.append(label, invite)
+    body.append(row)
+  }
+}
+
+function openFriends() {
+  fetchFriends().then(() => {
+    openSheet('Invite friends', 'friends')
+    fillFriends()
+  })
+}
+
 /* ---------- events ---------- */
 
 $('acceptBtn').addEventListener('click', () => call('/api/ready/accept'))
@@ -1217,6 +1756,16 @@ $('soundBtn').addEventListener('click', () => {
 $('declineBtn').addEventListener('click', () => call('/api/ready/decline'))
 $('findBtn').addEventListener('click', () => call('/api/lobby/find'))
 $('cancelFindBtn').addEventListener('click', () => call('/api/lobby/cancel'))
+$('invitesBtn').addEventListener('click', openInvites)
+$('homeInvitesBtn').addEventListener('click', openInvites)
+$('modeBtn').addEventListener('click', openModes)
+$('homeModeBtn').addEventListener('click', openModes)
+$('inviteFriendsBtn').addEventListener('click', openFriends)
+$('leaveBtn').addEventListener('click', () => call('/api/lobby/leave'))
+$('sheetClose').addEventListener('click', closeSheet)
+$('sheetBack').addEventListener('click', (event) => {
+  if (event.target === $('sheetBack')) closeSheet()
+})
 $('lockBtn').addEventListener('click', () => {
   const chosen = currentSelection()
   const draft = data && data.champSelect

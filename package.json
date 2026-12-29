@@ -15,7 +15,8 @@
   "bin": "build/app.cjs",
   "pkg": {
     "assets": [
-      "public/**/*"
+      "public/**/*",
+      "data/lanes.json"
     ]
   },
   "dependencies": {
