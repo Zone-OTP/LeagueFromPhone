@@ -482,15 +482,34 @@ const FALLBACK_QUEUES: QueueRow[] = [
   { id: 1700, name: 'Arena', gameMode: 'CLASSIC', sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], availability: 'Available' },
 ]
 
+// TFT, tutorial, custom, practice, bot-training, all random and tournament queues.
+const HIDDEN_NAME =
+  /\btft\b|teamfight tactics|hyper roll|double up|choncc|pengu|\btutorial\b|\bcustom\b|\bintro\b|\bbeginner\b|\bintermediate\b|\bpractice tool\b|co-op vs\.? ai|\bbots (easy|medium|hard)\b|\ball random\b|\btournament draft\b/i
+
+/** True for a hidden queue: TFT, tutorial, custom, bot training, all random, or a queue with no name. */
+function isHiddenQueue(q: any): boolean {
+  const mode = String(q.gameMode ?? '').trim().toUpperCase()
+  const type = String(q.type ?? '').trim().toUpperCase()
+  if (mode === 'TFT' || type.includes('TFT')) return true
+  if (q.isCustom === true) return true
+  const category = String(q.category ?? '').trim().toLowerCase()
+  const selectCategory = String(q.gameSelectCategory ?? '').trim().toLowerCase()
+  if (category === 'custom' || selectCategory === 'createcustom') return true
+  const name = String(q.description || q.name || '').trim()
+  if (!name) return true
+  const text = [q.description, q.name, q.shortName].map((v) => String(v ?? '')).join(' ')
+  return HIDDEN_NAME.test(text)
+}
+
 /** The mode list from the client, or the small fallback list. */
 async function readQueues(): Promise<QueueRow[]> {
   try {
     const raw = await lcu.get<any[]>('/lol-game-queues/v1/queues')
     const rows: QueueRow[] = (Array.isArray(raw) ? raw : [])
-      .filter((q) => q && Number.isInteger(Number(q.id)))
+      .filter((q) => q && Number.isInteger(Number(q.id)) && !isHiddenQueue(q))
       .map((q) => ({
         id: Number(q.id),
-        name: String(q.description || q.name || `Queue ${q.id}`),
+        name: String(q.description || q.name || '').trim(),
         gameMode: String(q.gameMode || ''),
         sizes: Array.isArray(q.allowablePremadeSizes) ? q.allowablePremadeSizes.map(Number) : [],
         availability: String(q.queueAvailability || ''),
@@ -736,19 +755,35 @@ app.post(
     if (!['request', 'accept', 'decline', 'cancel'].includes(op)) throw new Error('Unknown swap action')
     const id = Number(req.params.id)
     if (!Number.isInteger(id)) throw new Error('Swap id is required')
+    // For an order request the phone sends the target cellId. The client may want the
+    // swap row id from pickOrderSwaps, so try that first and keep cellId as a fallback.
+    let ids = [id]
+    if (req.params.kind === 'order' && op === 'request') {
+      const session = await readSession().catch(() => null)
+      const rows = Array.isArray(session?.pickOrderSwaps) ? session.pickOrderSwaps : []
+      const row = rows.find((s: any) => s && Number(s.cellId) === id && Number.isInteger(Number(s.id)))
+      if (row && Number(row.id) !== id) ids = [Number(row.id), id]
+    }
     let lastError: unknown = null
     for (const kind of kinds) {
-      try {
-        // Pick order swaps take no body. The others keep the body older clients need.
-        const body = req.params.kind === 'order' ? undefined : op === 'request' ? {} : undefined
-        await lcu.post(`/lol-champ-select/v1/session/${kind}/${id}/${op}`, body)
-        return { ok: true }
-      } catch (error) {
-        lastError = error
-        const notFound =
-          (error instanceof LcuError && error.status === 404) ||
-          (error instanceof Error && /Invalid URI|404/i.test(error.message))
-        if (!notFound) throw error
+      const paths = ids.map((swapId) => `/lol-champ-select/v1/session/${kind}/${swapId}/${op}`)
+      for (const callPath of paths) {
+        try {
+          // Pick order swaps take no body. The others keep the body older clients need.
+          const body = req.params.kind === 'order' ? undefined : op === 'request' ? {} : undefined
+          await lcu.post(callPath, body)
+          return { ok: true }
+        } catch (error) {
+          lastError = error
+          const notFound =
+            (error instanceof LcuError && error.status === 404) ||
+            (error instanceof Error && /Invalid URI|404/i.test(error.message))
+          // Unknown path: try the next id or the next path name. Other errors stop the try.
+          if (!notFound) {
+            if (paths.length > 1 && paths.indexOf(callPath) === 0) continue
+            throw error
+          }
+        }
       }
     }
     throw lastError instanceof Error ? lastError : new Error('The client did not accept that swap')

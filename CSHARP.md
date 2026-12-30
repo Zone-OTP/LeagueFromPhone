@@ -692,11 +692,16 @@ await lcu.PostAsync($"/lol-champ-select/v1/session/pick-order-swaps/{swapId}/{op
 
 Notes:
 - Send no body. The docs list no body for these calls.
-- Keep `cellId` and `swapId` as two separate values. Do not use one for the other.
-- The docs do not list the `state` names for this call. Read them from a live
-  draft before you match on them.
-- These paths come from the LCU docs and are not checked on a live client yet.
-  Run `scripts/probe-lcu.mjs` in a real draft to confirm them.
+- Live client check (patch of Dec 2026, `GET /help`): these calls exist:
+  `GetLolChampSelectV1SessionPickOrderSwaps`, `GetLolChampSelectV1SessionPickOrderSwapsById`,
+  `PostLolChampSelectV1SessionPickOrderSwapsByIdRequest` and the same for
+  `Accept`, `Decline`, `Cancel`.
+- `request` needs the swap row from `pickOrderSwaps` that has the target `cellId`.
+  The app tries the row `id` first, then `cellId`, because the live id is not
+  checked in a real draft yet.
+- The `state` names for this call are not checked in a live draft yet.
+- Pick order swaps are open in planning, in bans, and in picks until your own
+  pick is locked. The app hides the Order button after your pick is done.
 
 The Find match button:
 

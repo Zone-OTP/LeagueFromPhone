@@ -94,7 +94,23 @@ let pickOrderSwaps = [
 ]
 
 // The queue list. 9999 is disabled on purpose, so the app must filter it out.
+// 4120 has no name, 1090/1100/1130/1150 are TFT, 2000/820/810 are tutorial/beginner/intro,
+// and 3110 is a custom queue. The app must hide them too.
 const QUEUES = [
+  { id: 2000, description: 'Tutorial Part 1', name: 'Tutorial Part 1', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1], queueAvailability: 'Available', isVisible: true },
+  { id: 820, description: 'Beginner', name: 'Beginner', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 810, description: 'Intro', name: 'Intro', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 3110, description: 'SR Draft Pick Custom', name: 'SR Draft Pick Custom', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 3120, description: 'SR All Random', name: 'SR All Random', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 3130, description: 'SR Tournament Draft', name: 'SR Tournament Draft', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  { id: 3220, description: 'Howling Abyss All Random', name: 'Howling Abyss All Random', gameMode: 'ARAM', mapId: 12, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
+  // Custom lobby queue for ARAM: Mayhem. It has sizes 0..14 and must stay hidden; 2400 is the real one.
+  { id: 3270, description: 'ARAM: Mayhem', name: 'ARAM: Mayhem', shortName: 'ARAM: Mayhem', gameMode: 'KIWI', type: 'KIWI', category: 'Custom', gameSelectCategory: 'CreateCustom', isCustom: true, mapId: 12, allowablePremadeSizes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], queueAvailability: 'Available', isVisible: true },
+  { id: 1090, description: 'Normal', name: 'Teamfight Tactics (Normal)', gameMode: 'TFT', type: 'NORMAL_TFT', mapId: 22, allowablePremadeSizes: [1, 2], queueAvailability: 'Available', isVisible: true },
+  { id: 1100, description: 'Ranked', name: 'Teamfight Tactics (Ranked)', gameMode: 'TFT', type: 'RANKED_TFT', mapId: 22, allowablePremadeSizes: [1, 2], queueAvailability: 'Available', isVisible: true },
+  { id: 1130, description: 'Hyper Roll', name: 'Teamfight Tactics (Hyper Roll)', gameMode: 'TFT', type: 'RANKED_TFT_TURBO', mapId: 22, allowablePremadeSizes: [1, 2, 3, 4], queueAvailability: 'Available', isVisible: true },
+  { id: 1150, description: 'Double Up', name: 'Teamfight Tactics (Double Up)', gameMode: 'TFT', type: 'RANKED_TFT_DOUBLE_UP', mapId: 22, allowablePremadeSizes: [2], queueAvailability: 'Available', isVisible: true },
+  { id: 4120, description: '', name: '', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
   { id: 400, description: 'Draft Pick', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
   { id: 420, description: 'Ranked Solo/Duo', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2], queueAvailability: 'Available', isVisible: true },
   { id: 430, description: 'Blind Pick', gameMode: 'CLASSIC', mapId: 11, allowablePremadeSizes: [1, 2, 3, 4, 5], queueAvailability: 'Available', isVisible: true },
@@ -373,7 +389,7 @@ function doSwap(kind, id, op, who) {
   const list = kind === 'position' ? positionSwaps : kind === 'champion' ? trades : pickOrderSwaps
   const swap =
     op === 'request' && kind === 'order'
-      ? list.find((s) => s.cellId === id)
+      ? list.find((s) => s.cellId === id || s.id === id)
       : list.find((s) => s.id === id)
   if (!swap) return { code: 404, message: `No ${kind} swap for ${op} id ${id}` }
   const state = swap.state

@@ -546,8 +546,10 @@ export async function buildSnapshot(): Promise<Snapshot> {
       const at = myPickCells.indexOf(p.cellId)
       p.pickIndex = at >= 0 ? at + 1 : 0
     }
-    // Pick order swaps are open in the planning step only, before any pick is done.
-    const canSwapOrder = timerPhase === 'PLANNING' && pickActions.every((a: any) => a.completed !== true)
+    // Pick order swaps are open in planning, in bans, and in picks until your pick is locked.
+    const myPickDone = pickSteps.some((s) => s.isMine && s.state === 'done')
+    const orderPhaseOpen = timerPhase === 'PLANNING' || timerPhase === 'BAN_PICK'
+    const canSwapOrder = orderPhaseOpen && !myPickDone && pickSteps.some((s) => s.state !== 'done')
     const myPickSteps = pickSteps.filter((s) => s.isMine)
     const nowPick = myPickSteps.findIndex((s) => s.state === 'now')
     const nextPick = nowPick >= 0 ? nowPick : myPickSteps.findIndex((s) => s.state === 'next')

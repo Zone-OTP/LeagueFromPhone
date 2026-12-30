@@ -754,7 +754,7 @@ function renderEnemy(draft) {
   $('bansLine').textContent = bannedIds.length ? '' : 'No bans yet'
 }
 
-/* Buttons on every teammate: Lane swap, champion swap, and Order in planning. */
+/* Buttons on every teammate: Lane swap, champion swap, and Order while picks are open. */
 function swapButtons(draft, player, me) {
   const wrap = document.createElement('span')
   wrap.className = 'swapbtns'
@@ -767,8 +767,9 @@ function swapButtons(draft, player, me) {
   pick.textContent = 'Pick'
   pick.addEventListener('click', () => requestSwap(draft, player, 'champion'))
   wrap.append(lane, pick)
-  if (draft.canSwapOrder) {
-    // Pick order swap: the client takes the other player's cellId for request.
+  const orderStep = (draft.pickOrder?.steps || []).find((s) => s.cellId === player.cellId)
+  if (draft.canSwapOrder && orderStep && orderStep.state !== 'done') {
+    // Pick order swap: the app sends the teammate's cellId; the server finds the swap row.
     const order = document.createElement('button')
     order.className = 'swapbtn'
     order.textContent = 'Order'
